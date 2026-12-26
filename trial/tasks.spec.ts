@@ -212,12 +212,22 @@ test('reads and edits a full-screen task without writes across theme and viewpor
     project: 'Северный сад', description, milestones: ['implemented'], source: { key: 'note:drawing', revision: 1 } });
   await button('Задачи').click();
   await dialog.locator('.task-row').click();
-  for (const [width, height] of [[360, 740], [1440, 960]]) {
+  await page.evaluate(() => {
+    const style = document.documentElement.style;
+    style.setProperty('--tg-safe-area-inset-top', '24px');
+    style.setProperty('--tg-content-safe-area-inset-top', '40px');
+    style.setProperty('--tg-safe-area-inset-bottom', '34px');
+  });
+  for (const [width, height] of [[320, 360], [360, 740], [1440, 960]]) {
     await page.setViewportSize({ width, height });
     if (width > 400) await page.evaluate('window.light()');
     await expect(dialog).toHaveCSS('height', height + 'px');
     await expect(dialog).toHaveCSS('width', width + 'px');
     await expect(dialog.locator('.task-markdown table')).toBeVisible();
+    const toggle = dialog.locator('.task-bar').getByRole('button', { name: 'Изменить' });
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    expect((await toggle.boundingBox())!.y).toBeGreaterThanOrEqual(64);
+    expect(await dialog.locator('.task-bar').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/task-' + width + '-read.png' });
     await button('Изменить').click();
     await expect(dialog.getByLabel('Описание · Markdown')).toHaveValue(description);

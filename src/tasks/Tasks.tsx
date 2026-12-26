@@ -256,6 +256,8 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         aria-label={view === 'pickNote' ? t.cancel : t.back}>‹</button>}
       <h2>{heading}</h2>
       {view === 'form' && <div className="task-tags"><TaskTags task={draft} text={t} /></div>}
+      {view === 'form' && <button className="task-mode primary" disabled={busy || !!pending || !!choice}
+        onClick={() => setEditing(!editing)}>{editing ? t.preview : t.edit}</button>}
       {view === 'list' && <button className="task-icon reload" disabled={busy} aria-label={t.reload}
         onClick={refresh}>↻</button>}
       <button className="task-icon close" disabled={busy} onClick={() => leave('close')}
@@ -319,7 +321,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         </>}
       </fieldset>
     </div>
-    {(choice || error || busy || saved || view === 'form') && <footer className="task-footer">
+    {(choice || error || busy || saved || (view === 'form' && (!card || dirty))) && <footer className="task-footer">
       {choice ? <>
         <p role="alert">{choice === 'delete' ? t.confirmDelete : choice === 'copy' ? t.copied : t.discard}</p>
         <div className="task-actions">
@@ -346,8 +348,6 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
               </button>}
             {view === 'form' && !pending && <>
               {(!card || dirty) && <button onClick={() => leave('list')}>{t.cancel}</button>}
-              <button className={card && !dirty ? 'primary' : undefined}
-                onClick={() => setEditing(!editing)}>{editing ? t.preview : t.edit}</button>
               {(!card || dirty) && !conflict && <button className="primary"
                 type={editing ? 'submit' : 'button'} form={editing ? 'task-form' : undefined}
                 onClick={editing ? undefined : submit}

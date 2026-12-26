@@ -189,6 +189,7 @@ test('previews an unsaved Markdown draft safely and keeps the source on a narrow
     '![remote](https://example.org/image)', 'x'.repeat(14000),
   ].join('\n');
   await description.fill(source);
+  await page.getByLabel('Project').fill('A'.repeat(100));
   await button('Preview').click();
   const md = page.locator('.task-markdown');
   await expect(md.locator('h2')).toHaveText('Walkthrough');
@@ -204,7 +205,12 @@ test('previews an unsaved Markdown draft safely and keeps the source on a narrow
   await page.setViewportSize({ width: 320, height: 568 });
   const body = page.getByRole('dialog').locator('.task-body');
   expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await button('Edit').click();
+  const edit = page.locator('.task-bar').getByRole('button', { name: 'Edit' });
+  await expect(edit).toBeInViewport({ ratio: 1 });
+  const position = await edit.boundingBox();
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await edit.boundingBox()).toEqual(position);
+  await edit.click();
   await expect(description).toHaveValue(source);
   await description.focus();
   await page.setViewportSize({ width: 320, height: 310 });

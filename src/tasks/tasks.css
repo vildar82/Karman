@@ -279,8 +279,23 @@ body:has(.tasks-dialog[open]) { overflow: hidden; }
   border: none;
   border-radius: 0;
   --edge: max(var(--gutter), (100% - 860px) / 2);
+  --safe-top: max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
+  padding-top: calc(var(--safe-top) + var(--tg-content-safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--safe-bottom) + var(--tg-content-safe-area-inset-bottom, 0px));
 }
 [data-view=form] :is(.task-bar, .task-footer) { padding-inline: var(--edge); }
+[data-view=form] .task-footer { padding-block: 10px; }
+.task-bar .task-mode { flex: none; margin-left: auto; }
+.task-bar .task-mode + .close { margin-left: 0; }
+[data-view=form] .task-tags { flex-wrap: nowrap; }
+[data-view=form] .task-tag.project { min-width: 0; }
+[data-view=form] .task-tag[data-section] { flex: none; }
+@media (max-width: 600px) {
+  [data-view=form] .task-bar { flex-wrap: wrap; }
+  [data-view=form] .task-tags { flex: 0 0 100%; order: 1; }
+  [data-view=form] .task-bar h2 { flex: 1; }
+}
 [data-view=form] .task-controls { max-width: 860px; margin-inline: auto; }
 [data-view=form] .task-body { padding-top: clamp(16px, 4vh, 40px); }
 [data-view=form] .task-bar h2 { font-size: 17px; font-variant-numeric: tabular-nums; max-width: 32%; }
