@@ -8,6 +8,7 @@ import type { Language } from '../i18n';
 import { taskLabels } from './labels';
 import { fieldsOf, TaskForm } from './TaskForm';
 import { TaskList } from './TaskList';
+import { TaskTags } from './TaskTags';
 import './tasks.css';
 
 type CurrentNote = NoteRef & {
@@ -220,8 +221,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
       {view !== 'list' && <button className="task-icon" disabled={busy} onClick={() => leave('list')}
         aria-label={view === 'pickNote' ? t.cancel : t.back}>‹</button>}
       <h2>{heading}</h2>
-      {view === 'form' && card && <span data-section={card.status} className="current-section">
-        <span className="status-dot" />{t[card.status]}</span>}
+      {view === 'form' && card && <div className="task-tags"><TaskTags task={draft} text={t} /></div>}
       {view === 'list' && <button className="task-icon reload" disabled={busy} aria-label={t.reload}
         onClick={refresh}>↻</button>}
       <button className="task-icon close" disabled={busy} onClick={() => leave('close')}

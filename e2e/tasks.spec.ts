@@ -19,7 +19,7 @@ test('runs the task board from Inbox to Archive and protects a draft across conc
     await button('Save').click();
     await expect(page.getByRole('status')).toHaveText('Saved');
     await button('Back to tasks').last().click();
-    await expect(page.locator('.task-row')).toContainText('Garden · In progress');
+    await expect(page.locator('.task-row .task-tag')).toHaveText(['Garden', 'In progress']);
     await page.screenshot({ path: 'test-results/task-board.png' });
     await page.getByRole('dialog').getByRole('searchbox').fill('GARd');
     await page.getByText('Plan the courtyard', { exact: true }).click();
@@ -106,4 +106,47 @@ test('creates from selection and keeps the task when the fragment and note disap
   await button('Tasks').click();
   await page.getByText('Check lighting').click();
   await expect(page.getByText('No linked notes yet.')).toBeVisible();
+});
+
+test('combines keyboard filters and keeps project colours across edits, casing and reload', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto('/');
+  await button('Tasks').click();
+  for (const project of ['Garden plan', 'GARDEN   Plan', '', 'A'.repeat(100)]) {
+    await button('+ Task').click();
+    await page.getByLabel('Task title').fill(project || 'Unassigned');
+    await page.getByLabel('Project').fill(project);
+    await button('Create').click();
+    if (project === 'Garden plan') {
+      await page.getByLabel('Section').selectOption('next');
+      await button('Save').click();
+      await expect(page.getByRole('status')).toHaveText('Saved');
+    }
+    await button('Back to tasks').last().click();
+  }
+  const projects = page.locator('.projects button');
+  await expect(projects).toHaveCount(4);
+  const garden = projects.filter({ hasText: /garden/i });
+  const tone = await garden.evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+  const rows = page.locator('.task-row .project').filter({ hasText: /garden/i });
+  expect(await rows.evaluateAll(tags => tags.map(el =>
+    getComputedStyle(el, '::before').backgroundColor))).toEqual([tone, tone]);
+  await garden.focus();
+  await page.keyboard.press('Space');
+  await expect(garden).toBeFocused();
+  await expect(garden).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.task-row')).toHaveCount(2);
+  await button('Next').click();
+  await expect(page.locator('.task-row')).toHaveCount(1);
+  await page.locator('.task-row').click();
+  expect(await page.locator('.task-bar .project').evaluate(el =>
+    getComputedStyle(el, '::before').backgroundColor)).toBe(tone);
+  await page.reload();
+  await button('Tasks').click();
+  await expect(page.locator('.task-row .project').filter({ hasText: /garden/i })).toHaveCount(2);
+  expect(await garden.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).toBe(tone);
+  await button('No project').click();
+  await expect(page.locator('.task-row')).toHaveText([/Unassigned/]);
+  expect(await page.locator('dialog[open] .task-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

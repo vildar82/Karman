@@ -1,6 +1,6 @@
 export const taskLabels = {
   ru: {
-    noteCount: 'Заметок',
+    noteCount: 'Заметок', noProject: 'Без проекта',
     tasks: 'Задачи', add: '+ Задача', fromNote: 'Создать задачу', linkTask: 'Привязать задачу',
     linkNote: 'Привязать заметку', linked: 'Связанные заметки', detach: 'Отвязать', close: 'Закрыть',
     back: 'К задачам', newTask: 'Новая задача', cancel: 'Отмена', save: 'Сохранить', confirm: 'Создать',
@@ -29,7 +29,7 @@ export const taskLabels = {
     updated: 'Изменено', board: 'Все задачи', linkedTasks: 'Задачи заметки', chosen: 'Выделенный фрагмент',
   },
   en: {
-    noteCount: 'Notes',
+    noteCount: 'Notes', noProject: 'No project',
     tasks: 'Tasks', add: '+ Task', fromNote: 'Create task', linkTask: 'Link task', linkNote: 'Link note',
     linked: 'Linked notes', detach: 'Unlink', close: 'Close', back: 'Back to tasks', newTask: 'New task',
     cancel: 'Cancel', save: 'Save', confirm: 'Create', title: 'Task title', project: 'Project',

@@ -88,7 +88,7 @@ test('links the first drawing and a second note on a narrow phone, retries once 
     await expect(dialog.getByText('Чужая запись')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Смета' }).click();
     await expect(dialog.locator('.task-link')).toHaveCount(2);
-    await expect(dialog.locator('.current-section')).toHaveText('В работе');
+    await expect(dialog.locator('.task-bar .task-tag')).toHaveText(['Двор', 'В работе']);
     await expect(dialog).toHaveCSS('color', 'rgb(245, 245, 245)');
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/mobile-linked-task.png' });
