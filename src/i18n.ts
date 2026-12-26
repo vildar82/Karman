@@ -12,6 +12,13 @@ interface Messages {
   backToNotes: string;
   storageError: string;
   retry: string;
+  title: string;
+  remove: string;
+  cancel: string;
+  confirm: string;
+  deleteError: string;
+  search: string;
+  noMatches: string;
   noteForms: PluralForms;
 }
 
@@ -26,6 +33,10 @@ export const messages: Record<Language, Messages> = {
     backToNotes: 'К заметкам',
     storageError: 'Не удалось сохранить заметку',
     retry: 'Повторить',
+    title: 'Название', remove: 'Удалить', cancel: 'Отмена',
+    confirm: 'Удалить заметку без возможности восстановления?',
+    deleteError: 'Не удалось удалить. Обновите список и проверьте заметку.',
+    search: 'Поиск по названию и тексту', noMatches: 'Ничего не найдено',
     noteForms: { one: 'заметка', few: 'заметки', many: 'заметок', other: 'заметки' },
   },
   en: {
@@ -38,6 +49,10 @@ export const messages: Record<Language, Messages> = {
     backToNotes: 'Back to notes',
     storageError: 'Could not save the note',
     retry: 'Retry',
+    title: 'Title', remove: 'Delete', cancel: 'Cancel',
+    confirm: 'Permanently delete this note?',
+    deleteError: 'Could not delete. Refresh the list and check the note.',
+    search: 'Search by title or text', noMatches: 'No results',
     noteForms: { one: 'note', other: 'notes' },
   },
 };

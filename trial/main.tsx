@@ -10,7 +10,7 @@ import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
 import type { Note, Status } from './saves';
 
-type Entry = { id: string; title: string | null; legacy: number };
+type Entry = { id: string; title: string | null; legacy: number; revision: number };
 type Theme = 'dark' | 'light';
 type WebApp = {
   colorScheme: Theme;
@@ -121,7 +121,18 @@ function Karman() {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const [query, setQuery] = useState('');
+  const [deleteError, setDeleteError] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const sequence = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
   async function list() {
+    clearTimeout(timer.current);
+    sequence.current++;
+    setQuery('');
+    setDeleteError(false);
+    setBusy(false);
     setEntries(undefined);
     setNote(undefined);
     setError(false);
@@ -145,6 +156,42 @@ function Karman() {
   if (!entries) return <main className="notes">{error
     ? <><p role="alert">{labels.load}</p><button onClick={list}>{text.retry}</button></>
     : labels.loading}</main>;
+
+  function search(value: string) {
+    setQuery(value);
+    setSearching(true);
+    setDeleteError(false);
+    setError(false);
+    setBusy(true);
+    const request = ++sequence.current;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      try {
+        const result = await call({ action: 'list', query: value, first: labels.first, untitled: text.untitledNote });
+        if (!Array.isArray(result)) throw Error('Invalid list');
+        if (sequence.current === request) setEntries(result);
+      } catch {
+        if (sequence.current === request) setError(true);
+      } finally {
+        if (sequence.current === request) {
+          setSearching(false);
+          setBusy(false);
+        }
+      }
+    }, 200);
+  }
+
+  async function remove(entry: Entry) {
+    setBusy(true);
+    setDeleteError(false);
+    try {
+      const { id, revision, legacy } = entry;
+      const result = await call({ action: 'delete', legacy: Boolean(legacy), id, revision }) as { deleted?: boolean };
+      if (!result.deleted) throw Error('Delete conflict');
+      setEntries(items => items?.filter(item => item.id !== id || item.legacy !== legacy));
+    } catch { setDeleteError(true); }
+    finally { setBusy(false); }
+  }
 
   async function open(entry: Entry) {
     setError(false);
@@ -172,8 +219,10 @@ function Karman() {
     id: entry.legacy + ':' + entry.id,
     title: (entry.title ?? labels.first) || text.untitledNote,
   }));
-  return <NotesList language={language} notes={notes} busy={busy} error={error ? labels.load : undefined}
-    open={id => open(notes.find(n => n.id === id)!.entry)}
+  const find = (id: string) => notes.find(n => n.id === id)!.entry;
+  return <NotesList language={language} notes={notes} busy={busy} searching={searching}
+    error={deleteError ? text.deleteError : error ? labels.load : undefined}
+    query={query} search={search} remove={id => remove(find(id))} open={id => open(find(id))}
     createNote={() => {
       setError(false);
       setNote({ id: crypto.randomUUID(), revision: 0, legacy: false,

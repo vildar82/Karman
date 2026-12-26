@@ -12,6 +12,9 @@ function database(seed = false): Database {
   sql.exec('ALTER TABLE trial_notes ADD COLUMN title TEXT');
   sql.exec(`CREATE TABLE notes(owner INTEGER, id TEXT, title TEXT, revision INTEGER, content TEXT,
     updated INTEGER, PRIMARY KEY(owner,id))`);
+  sql.exec('ALTER TABLE trial_notes ADD COLUMN updated INTEGER');
+  sql.exec('ALTER TABLE trial_notes ADD COLUMN deleted INTEGER');
+  sql.exec('ALTER TABLE notes ADD COLUMN deleted INTEGER');
   return {
     async all(query, params) { return sql.prepare(query).all(params); },
     async get(query, params) { return sql.prepare(query).get(params) ?? null; },
@@ -59,7 +62,8 @@ test('preserves the original sketch and scopes new notes to the verified owner',
   const added = { action: 'put', revision: 0, id: 'another', title: 'Plan', content } as const;
   await note(db, 7, added);
   await expect(note(db, 7, { action: 'list' })).resolves.toEqual([
-    { id: 'original', legacy: 1, title: null }, { id: 'another', legacy: 0, title: 'Plan' },
+    { id: 'another', legacy: 0, title: 'Plan', revision: 1 },
+    { id: 'original', legacy: 1, title: null, revision: 6 },
   ]);
   await expect(note(db, 8, { action: 'list' })).resolves.toEqual([]);
   await expect(note(db, 8, { action: 'open', id: added.id })).resolves.toBeNull();
@@ -123,6 +127,7 @@ test('switches notes, restores editable text, retries and saves a conflicting dr
   await button('Retry').click();
   await expect(status).toHaveText('Saved');
   await page.reload();
+  await page.getByRole('searchbox').fill('RIP 4');
   await button('Plan').click();
   const canvas = page.locator('canvas.interactive');
   const box = await canvas.boundingBox();
@@ -150,7 +155,7 @@ test('switches notes, restores editable text, retries and saves a conflicting dr
   expect(concurrent).toBe(false);
 });
 
-test('shows the existing drawing first on a narrow dark Telegram screen without rewriting it', async ({ page }) => {
+test('shows the existing drawing on a narrow dark Telegram screen without rewriting it', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const calls: string[] = [];
   await page.exposeFunction('invoke', (input: Request) => {
@@ -202,4 +207,51 @@ test('autosaves the first drawing title and restores it after reopening', async 
   await page.reload();
   await page.getByText('Схема двора').click();
   await expect(title).toHaveValue('Схема двора');
+  await page.getByText('К заметкам').click();
+  const search = page.getByRole('searchbox');
+  await search.fill('нет такого');
+  await expect(page.getByText('Ничего не найдено')).toBeVisible();
+  await search.fill('ЕМА ДВ');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Удалить · Схема двора').click();
+  await button('Отмена').click();
+  await expect(button('Схема двора')).toBeVisible();
+  await button('Удалить · Схема двора').click();
+  await button('Удалить').click();
+  await expect(page.getByText('Ничего не найдено')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Пока нет заметок')).toBeVisible();
+});
+
+test('searches owner text and labels, sorts edits, blocks stale deletes and replay after deletion', async () => {
+  const db = database(true);
+  const content = JSON.stringify({ version: 1, elements: [
+    { type: 'text', text: 'Тропинка' },
+    { type: 'text', containerId: 'rect', text: 'Зона\nотдыха', originalText: 'Зона отдыха' },
+  ] });
+  const create = { action: 'put', id: 'new', title: 'Аллея', revision: 0, content } as const;
+  await note(db, 7, create);
+  const search = (query: string) => note(db, 7, { action: 'list', query, first: 'Первый рисунок' });
+  await expect(search('рисУН')).resolves.toMatchObject([{ id: 'sketch' }]);
+  await expect(search('')).resolves.toMatchObject([{ id: 'new' }, { id: 'sketch' }]);
+  await db.run('UPDATE notes SET updated = 1 WHERE owner = :owner', { ':owner': 7 });
+  const edit = { action: 'updateFirst', id: 'sketch', revision: 6, title: 'Парк', content } as const;
+  await note(db, 7, edit);
+  await expect(search('ЛЛЕ')).resolves.toMatchObject([{ id: 'new' }]);
+  await expect(search('АрК')).resolves.toMatchObject([{ id: 'sketch' }]);
+  for (const query of ['РОП', 'на От', ' ']) {
+    await expect(search(query)).resolves.toMatchObject([{ id: 'sketch' }, { id: 'new' }]);
+    await expect(note(db, 8, { action: 'list', query })).resolves.toEqual([]);
+  }
+  for (const [legacy, id, revision] of [[true, 'sketch', 7], [false, 'new', 1]] as const) {
+    const remove = { action: 'delete', legacy, id, revision } as const;
+    await expect(note(db, 8, remove)).resolves.toEqual({ conflict: true });
+    await expect(note(db, 7, { ...remove, revision: revision - 1 })).resolves.toEqual({ conflict: true });
+    await expect(note(db, 7, remove)).resolves.toEqual({ deleted: true });
+    await expect(note(db, 7, { action: legacy ? 'load' : 'open', id })).resolves.toBeNull();
+    await expect(note(db, 7, { ...(legacy ? edit : create), revision })).resolves.toEqual({ conflict: true });
+    const replay = { action: legacy ? 'save' : 'put', id, revision: 0, title: 'Replay', content } as const;
+    await expect(note(db, 7, replay)).resolves.toEqual({ conflict: true });
+  }
+  await expect(search('')).resolves.toEqual([]);
 });

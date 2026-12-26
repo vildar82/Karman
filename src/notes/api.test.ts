@@ -1,9 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { createBrowserNotesApi } from './api';
-import type { NotesApi } from './api';
+import type { NoteDocument, NotesApi } from './api';
 
 function notesApiContract(createApi: () => NotesApi) {
   describe('notes API contract', () => {
+    it('orders edits first, renames and rejects stale deletes and saves', () => {
+      const api = createApi();
+      const first = api.create('A');
+      const second = api.create('B');
+      expect(api.list()).toEqual([second, first]);
+      const changed = api.save(first.id, first.document, 'C', first.revision);
+      expect(api.list()).toEqual([changed, second]);
+      expect(api.get(first.id)?.title).toBe('C');
+      expect(api.remove(first.id, first.revision)).toBe(false);
+      expect(api.remove(first.id, changed.revision)).toBe(true);
+      expect(() => api.save(first.id, first.document)).toThrow();
+      expect(api.list()).toEqual([second]);
+    });
+
+    it('matches Cyrillic titles, text and bound labels but excludes deleted text', () => {
+      const api = createApi();
+      const note = api.create('Двор');
+      const saved = api.save(note.id, { version: 1, elements: [
+        { type: 'text', text: 'Скамья' },
+        { type: 'text', containerId: 'rect', text: 'Зона\\nотдыха', originalText: 'Зона отдыха' },
+        { type: 'text', text: 'Скрыто', isDeleted: true },
+      ] } as unknown as NoteDocument);
+      for (const query of ['вОр', 'КАМ', 'НА ОТ', '']) expect(api.list(query)).toEqual([saved]);
+      expect(api.list('скрыто')).toEqual([]);
+    });
+
     it('creates, reads and lists notes', () => {
       const api = createApi();
       const note = api.create('First');

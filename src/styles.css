@@ -169,3 +169,24 @@ h2 {
     padding: 56px 20px;
   }
 }
+
+.search, .editor-header input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 10px;
+  padding: 11px 14px;
+  min-width: 0;
+}
+
+.editor-header input { flex: 1; }
+.search { width: 100%; margin: 20px 0 0; }
+.search::placeholder { color: inherit; opacity: .7; }
+.no-results { margin-top: 24px; text-align: center; }
+.note-list li { display: flex; flex-wrap: wrap; gap: 8px; }
+.note-list li button { width: auto; }
+.note-list .open { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.note-list .remove { color: var(--tg-theme-destructive-text-color, #bb3035); }
+[data-theme="dark"] .remove { color: var(--tg-theme-destructive-text-color, #ff8989); }
+.question { width: 100%; overflow-wrap: anywhere; padding: 8px 0; }
