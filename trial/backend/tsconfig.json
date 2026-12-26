@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../tgcloud",
+    "noEmit": false,
+    "noEmitOnError": true
+  },
+  "include": ["**/*.ts"]
+}
