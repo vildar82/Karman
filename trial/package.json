@@ -1,0 +1,14 @@
+{
+  "name": "karman-serverless-trial",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').mkdirSync('.tgcloud', { recursive: true })\"",
+    "build": "tsc -p backend && tsc --noEmit && vite build --config ../vite.config.ts",
+    "preview": "vite preview --host 127.0.0.1 --port 4185 --strictPort",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "0.3.0"
+  }
+}

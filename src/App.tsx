@@ -8,8 +8,6 @@ import type { Language } from './i18n';
 import { createBrowserNotesApi } from './notes/api';
 import type { Note, NotesApi } from './notes/api';
 
-const notesApi = createBrowserNotesApi(localStorage);
-
 function NoteEditor({ note, language, api, onBack }: {
   note: Note; language: Language; api: NotesApi; onBack: () => void;
 }) {
@@ -53,6 +51,7 @@ function NoteEditor({ note, language, api, onBack }: {
 
 export function App({ language }: { language: Language }) {
   const text = messages[language];
+  const [notesApi] = useState(() => createBrowserNotesApi(localStorage));
   const [notes, setNotes] = useState(() => notesApi.list());
   const [openNote, setOpenNote] = useState<Note>();
   const [error, setError] = useState(false);
@@ -73,6 +72,19 @@ export function App({ language }: { language: Language }) {
     }} />;
   }
 
+  return <NotesList language={language} notes={notes} createNote={createNote}
+    open={id => setOpenNote(notesApi.get(id))} error={error ? text.storageError : undefined} />;
+}
+
+export function NotesList({ language, notes, createNote, open, error, busy }: {
+  language: Language;
+  notes: { id: string; title: string }[];
+  createNote: () => void;
+  open: (id: string) => void;
+  error?: string;
+  busy?: boolean;
+}) {
+  const text = messages[language];
   return (
     <div className="app">
       <header className="app-header">
@@ -85,9 +97,9 @@ export function App({ language }: { language: Language }) {
         <div className="notes-heading">
           <h1>{text.notesTitle}</h1>
           <span className="note-count">{formatNoteCount(notes.length, language)}</span>
-          <button type="button" onClick={createNote}>{text.createNote}</button>
+          <button type="button" disabled={busy} onClick={createNote}>{text.createNote}</button>
         </div>
-        {error && <p role="alert">{text.storageError}</p>}
+        {error && <p role="alert">{error}</p>}
         {notes.length === 0 ? (
           <section className="empty-state" aria-labelledby="empty-title">
             <div className="empty-icon" aria-hidden="true">
@@ -99,7 +111,7 @@ export function App({ language }: { language: Language }) {
         ) : (
           <ul className="note-list">
             {notes.map((note) => <li key={note.id}>
-              <button type="button" onClick={() => setOpenNote(notesApi.get(note.id))}>{note.title}</button>
+              <button type="button" disabled={busy} onClick={() => open(note.id)}>{note.title}</button>
             </li>)}
           </ul>
         )}
