@@ -6,7 +6,7 @@ import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
 import { formatNoteCount, messages } from './i18n';
 import type { Language } from './i18n';
-import { Trash } from './Trash';
+import { Trash, type TrashTarget, useTrashNotice } from './Trash';
 import { Tasks } from './tasks/Tasks';
 import { useCanvasTasks } from './tasks/canvas';
 import { browserTasks } from './tasks/browser';
@@ -77,15 +77,29 @@ export function App({ language }: { language: Language }) {
   const [tasks] = useState(() => browserTasks(localStorage, notesApi));
   const [anchor, setAnchor] = useState<string>();
   const [notes, setNotes] = useState(() => notesApi.list());
-  const [deleteError, setDeleteError] = useState(false);
+  const [trashError, setTrashError] = useState('');
   const [query, setQuery] = useState('');
+  const undo = useTrashNotice(language);
+
+  async function restoreNote({ id, revision }: TrashTarget) {
+    return notesApi.restore(id, revision);
+  }
+
+  async function restore(item: TrashTarget) {
+    try {
+      setTrashError(await restoreNote(item) ? '' : undo.labels.changed);
+      setNotes(notesApi.list(query));
+    } catch { setTrashError(undo.labels.failed); }
+  }
 
   function remove(id: string) {
     try {
       const item = notes.find(n => n.id === id);
-      setDeleteError(!item || !notesApi.remove(id, item.revision));
+      const removed = item && notesApi.remove(id, item.revision);
+      setTrashError(removed ? '' : text.deleteError);
+      if (removed) undo.show('note', id, item.revision);
       setNotes(notesApi.list(query));
-    } catch { setDeleteError(true); }
+    } catch { setTrashError(text.deleteError); }
   }
   const [openNote, setOpenNote] = useState<Note>();
   const [error, setError] = useState(false);
@@ -124,27 +138,33 @@ export function App({ language }: { language: Language }) {
       anchor={anchor} tasks={tasks} openNote={openLinked} onBack={() => {
       setAnchor(undefined);
       setQuery('');
-      setDeleteError(false);
+      setTrashError('');
       setNotes(notesApi.list());
       setOpenNote(undefined);
     }} />;
   }
 
   return <NotesList language={language} notes={notes} createNote={createNote} remove={remove}
-    query={query} search={value => { setQuery(value); setNotes(notesApi.list(value)); setDeleteError(false); }}
+    notice={undo.render(false, restore)}
+    query={query} search={value => {
+      setQuery(value);
+      setNotes(notesApi.list(value));
+      setTrashError('');
+    }}
     taskButton={<>
       <Tasks api={tasks} language={language} openNote={openLinked} />
       <Trash language={language} tasks={tasks} list={notesApi.trash}
-        restoreNote={async item => notesApi.restore(item.id, item.revision)}
-        refresh={() => setNotes(notesApi.list(query))} />
+        restoreNote={restoreNote}
+        refresh={() => { undo.clear(); setTrashError(''); setNotes(notesApi.list(query)); }} />
     </>}
     open={id => { setAnchor(undefined); setOpenNote(notesApi.get(id)); }}
-    error={deleteError ? text.deleteError : error ? text.storageError : ''} />;
+    error={trashError || (error ? text.storageError : '')} />;
 }
 
 export function NotesList({
-  language, notes, createNote, open, error, busy, remove, query, search, searching, taskButton,
+  language, notes, createNote, open, error, busy, remove, query, search, searching, taskButton, notice,
 }: {
+  notice: ReactNode;
   taskButton: ReactNode;
   query: string;
   searching?: boolean;
@@ -158,7 +178,6 @@ export function NotesList({
   busy?: boolean;
 }) {
   const text = messages[language];
-  const [pending, setPending] = useState<string>();
   return (
     <div className="app">
       <header className="app-header">
@@ -176,7 +195,7 @@ export function NotesList({
         </div>
         <input type="search" className="search" placeholder={text.search} aria-label={text.search}
           disabled={busy && !searching} value={query}
-          onChange={e => { setPending(undefined); search(e.target.value); }} />
+          onChange={e => search(e.target.value)} />
         {error && <p role="alert">{error}</p>}
         {searching && <p className="no-results" role="status">…</p>}
         {!searching && !notes.length && query.trim() && <p className="no-results">{text.noMatches}</p>}
@@ -192,23 +211,15 @@ export function NotesList({
         {!searching && notes.length > 0 && (
           <ul className="note-list">
             {notes.map((note) => <li key={note.id}>
-              {pending === note.id ? <>
-                <div className="question">{text.confirm} <strong>{note.title}</strong></div>
-                <button disabled={busy} onClick={() => setPending(undefined)}>{text.cancel}</button>
-                <button className="remove" disabled={busy} onClick={() => {
-                  setPending(undefined);
-                  remove(note.id);
-                }}>{text.remove}</button>
-              </> : <>
-                <button className="open" disabled={busy} onClick={() => open(note.id)}>
-                  {note.title || text.untitledNote}
-                </button>
-                <button className="remove" disabled={busy} aria-label={text.remove + ' · ' + note.title}
-                  onClick={() => setPending(note.id)}>{text.remove}</button>
-              </>}
+              <button className="open" disabled={busy} onClick={() => open(note.id)}>
+                {note.title || text.untitledNote}
+              </button>
+              <button className="remove" disabled={busy} aria-label={text.remove + ' · ' + note.title}
+                onClick={event => { if (event.detail <= 1) remove(note.id); }}>{text.remove}</button>
             </li>)}
           </ul>
         )}
+        {notice}
       </main>
     </div>
   );

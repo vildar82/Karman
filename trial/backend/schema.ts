@@ -1,5 +1,12 @@
 import { primaryKey, integer, table, text } from 'sdk/db';
 
+export const managedBots = table('managed_bots', {
+  bot: integer('bot').primaryKey(),
+  creator: integer('creator').notNull(),
+  permission: integer('permission'),
+  disputed: integer('disputed').notNull(),
+});
+
 export const trialNotes = table('trial_notes', {
   owner: integer('owner').primaryKey(),
   id: text('id').notNull(),

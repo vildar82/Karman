@@ -27,6 +27,7 @@ test('runs the task board from Inbox to Archive and protects a draft across conc
     await page.getByText('Plan the courtyard', { exact: true }).click();
     await button('Edit').click();
     await title.fill('Local title');
+    await expect(button('Delete task')).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('alert')).toContainText('Discard unsaved');
     await button('Cancel').click();
@@ -64,9 +65,10 @@ test('runs the task board from Inbox to Archive and protects a draft across conc
     await expect(page.locator('.task-history p')).toContainText('Approved on site');
     await page.screenshot({ path: 'test-results/task-form.png' });
     await button('Delete task').click();
-    await button('Cancel').click();
+    await expect(page.getByText('Task in Trash')).toBeVisible();
+    await button('Restore').click();
+    await page.getByText('Remote title').click();
     await button('Delete task').click();
-    await page.locator('.task-footer').getByRole('button', { name: 'Delete task' }).click();
     await expect(page.locator('.task-row')).toHaveCount(1);
     await page.reload();
     await button('Tasks').click();
@@ -107,7 +109,6 @@ test('creates from selection and keeps the task when the fragment and note disap
   await expect(page.locator('.fragment-warning')).toContainText('Fragment no longer found');
   await button('Back to notes').click();
   await button('Delete · Design').click();
-  await button('Delete').click();
   await page.reload();
   await button('Tasks').click();
   await page.getByText('Check lighting').click();
@@ -169,6 +170,12 @@ test('combines keyboard filters and keeps project colours across edits, casing a
   await expect(page.locator('.task-row .project').filter({ hasText: /garden/i })).toHaveCount(2);
   expect(await garden.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).toBe(tone);
   await button('No project').click();
+  await expect(page.locator('.task-row')).toHaveText([/Unassigned/]);
+  await page.locator('.task-row').click();
+  await button('Delete task').click();
+  await expect(button('No project')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.task-row')).toHaveCount(0);
+  await button('Restore').click();
   await expect(page.locator('.task-row')).toHaveText([/Unassigned/]);
   expect(await page.locator('dialog[open] .task-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

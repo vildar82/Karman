@@ -11,10 +11,10 @@ const chat = { id: 123 };
 beforeEach(() => { send.mockClear(); });
 
 test.each([
-  ['/start', 'ru', 'Открыть Карман', 'покажи превью без записи'],
-  ['/start example', 'en', 'Open Karman', 'preview without saving'],
-  ['/start@Karman_Notes_Bot example', 'ru-RU', 'Открыть Карман', 'покажи превью без записи'],
-  ['/start@karman_notes_bot', undefined, 'Open Karman', 'preview without saving'],
+  ['/start', 'ru', 'Открыть Карман', 'Найди заметки про сад'],
+  ['/start example', 'en', 'Open Karman', 'Find my garden notes'],
+  ['/start@Karman_Notes_Bot example', 'ru-RU', 'Открыть Карман', 'Найди заметки про сад'],
+  ['/start@karman_notes_bot', undefined, 'Open Karman', 'Find my garden notes'],
 ])('sends one plain guide and a Mini App link for %s', async (text, language_code, label, preview) => {
   await message({ chat, text, from: { language_code } });
   expect(send).toHaveBeenCalledTimes(1);

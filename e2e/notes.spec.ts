@@ -65,7 +65,7 @@ test('creates a note, saves text, and opens it after reloading', async ({ page }
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('karman.notes.v1')!)[0].document.elements[0].id)).toBe(elementId);
 });
 
-test('renames, filters, cancels and confirms deletion across reloads', async ({ page }) => {
+test('restores from the filtered list and keeps expired undo in Trash across reloads', async ({ page }) => {
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Create note').click();
@@ -78,12 +78,21 @@ test('renames, filters, cancels and confirms deletion across reloads', async ({ 
   await button('Кухня').click();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Кухня');
   await button('Back to notes').click();
-  await button('Delete · Кухня').click();
-  await button('Cancel').click();
+  await search.fill('УХН');
+  await button('Delete · Кухня').press('Enter');
+  await expect(page.getByText('Note in Trash')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(button('Restore')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(search).toHaveValue('УХН');
   await expect(button('Кухня')).toBeVisible();
+  await page.clock.install();
   await button('Delete · Кухня').click();
-  await button('Delete').click();
+  await expect(button('Restore')).toBeVisible();
+  await page.clock.fastForward(6100);
+  await expect(button('Restore')).toHaveCount(0);
   await page.reload();
+  await expect(button('Restore')).toHaveCount(0);
   await expect(page.getByText('No notes yet')).toBeVisible();
   await page.setViewportSize({ width: 320, height: 568 });
   await button('Trash').click();

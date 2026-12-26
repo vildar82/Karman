@@ -131,7 +131,10 @@ test('links the first drawing and a second note on a narrow phone, retries once 
     expect(await note(db, 1, { action: 'load' })).toEqual(before);
     await button('К заметкам').click();
     await button('Удалить · Первый рисунок').click();
-    await button('Удалить').click();
+    await button('Восстановить').click();
+    await expect(button('Первый рисунок')).toBeVisible();
+    expect((await board()).tasks.every(task => task.links.some(link => link.key === 'first:drawing'))).toBe(true);
+    await button('Удалить · Первый рисунок').click();
     await expect(button('Первый рисунок')).toHaveCount(0);
     await page.reload();
     await button('Задачи').click();
@@ -172,6 +175,72 @@ test('prevents a task from attaching to an unsaved sketch, rejects stale changes
     expect((await board()).tasks).toMatchObject([{ title: 'Изменение', links: [] }]);
   });
 
+test('undo targets the latest deletion despite the previous timer and identical note IDs', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { button } = await setup(page);
+  await page.clock.install();
+  await button('Удалить · Смета').dblclick();
+  await expect(button('Первый рисунок')).toBeVisible();
+  await expect(button('Восстановить')).toBeVisible();
+  await page.clock.fastForward(3500);
+  await button('Удалить · Первый рисунок').click();
+  await expect(button('Первый рисунок')).toHaveCount(0);
+  await page.clock.fastForward(3000);
+  await button('Восстановить').click();
+  await expect(button('Первый рисунок')).toBeVisible();
+  await expect(button('Смета')).toHaveCount(0);
+  await page.reload();
+  await expect(button('Первый рисунок')).toBeVisible();
+  await expect(button('Восстановить')).toHaveCount(0);
+});
+
+test('reports stale deletes and never restores a later deletion of the same note', async ({ page }) => {
+  const { db, button } = await setup(page);
+  await expect(button('Смета')).toBeVisible();
+  const target = { id: 'drawing', legacy: false };
+  await note(db, 1, { ...target, action: 'delete', revision: 1 });
+  await button('Удалить · Смета').click();
+  await expect(page.getByRole('alert')).toContainText('Не удалось удалить');
+  await expect(button('Восстановить')).toHaveCount(0);
+  await note(db, 1, { ...target, action: 'restore', revision: 2 });
+  await page.reload();
+  await button('Удалить · Смета').click();
+  await expect(button('Восстановить')).toBeVisible();
+  await note(db, 1, { ...target, action: 'restore', revision: 4 });
+  await note(db, 1, { ...target, action: 'delete', revision: 5 });
+  await button('Восстановить').click();
+  await expect(page.getByRole('alert')).toContainText('Запись изменилась');
+  await page.reload();
+  await expect(button('Первый рисунок')).toBeVisible();
+  await expect(button('Смета')).toHaveCount(0);
+});
+
+test('restores a linked task after a lost acknowledgement without duplicating it', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 680 });
+  const { db, remote, button, board, dialog } = await setup(page);
+  const id = crypto.randomUUID();
+  await tasks(db, 1, { action: 'create', id, title: 'Согласовать освещение',
+    source: { key: 'first:drawing', revision: 6 } });
+  await tasks(db, 1, { action: 'create', id: crypto.randomUUID(), title: 'Проверить смету', project: 'Двор' });
+  await button('Задачи').click();
+  await dialog.getByText('Согласовать освещение').click();
+  remote.dropResponse = true;
+  await button('Удалить задачу').dblclick();
+  await expect(dialog.getByRole('alert')).toContainText('Нет ответа');
+  await expect(button('Восстановить')).toHaveCount(0);
+  expect(remote.writes).toBe(1);
+  await button('Повторить').click();
+  await expect(dialog.getByText('Задача в корзине')).toBeVisible();
+  await page.screenshot({ path: 'test-results/task-undo.png' });
+  remote.dropResponse = true;
+  await button('Восстановить').dblclick();
+  await expect(dialog.getByRole('alert')).toContainText('Нет ответа');
+  expect(remote.writes).toBe(3);
+  await button('Повторить').click();
+  await expect(dialog.locator('.task-row')).toHaveCount(2);
+  expect((await board()).tasks.find(task => task.id === id)?.links[0].key).toBe('first:drawing');
+});
+
 test('restores a first drawing and a card in both themes on a narrow phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   const { db, button, board } = await setup(page);
@@ -180,7 +249,14 @@ test('restores a first drawing and a card in both themes on a narrow phone', asy
     source: { key: 'first:drawing', revision: 6 } });
   await tasks(db, 1, { action: 'delete', id, revision: 1, operation: crypto.randomUUID() });
   await button('Удалить · Первый рисунок').click();
-  await button('Удалить').click();
+  await expect(page.getByText('Заметка в корзине')).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--tg-safe-area-inset-bottom', '22px');
+    document.documentElement.style.setProperty('--tg-content-safe-area-inset-bottom', '10px');
+  });
+  expect(await page.locator('.trash-notice').evaluate(el => innerHeight - el.getBoundingClientRect().bottom))
+    .toBeGreaterThanOrEqual(32);
+  await page.screenshot({ path: 'test-results/note-undo.png' });
   await button('Корзина').click();
   const trash = page.locator('.trash-body');
   await expect(trash.locator('time')).toHaveCount(2);

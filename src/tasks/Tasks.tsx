@@ -4,6 +4,7 @@ import { newFields } from '../../trial/backend/lib/taskModel';
 import type { Board, Card, Failure, Fields, Link, Mutation, NoteRef, Source } from '../../trial/backend/lib/taskModel';
 import type { Summary, TaskApi } from '../../trial/backend/lib/taskModel';
 import { messages } from '../i18n';
+import { useTrashNotice } from '../Trash';
 import type { Language } from '../i18n';
 import { taskLabels } from './labels';
 import { fieldsOf, TaskForm } from './TaskForm';
@@ -25,7 +26,7 @@ type Props = {
 };
 type View = 'list' | 'form' | 'pickTask' | 'pickNote';
 type ErrorKey = Failure['error'] | 'failed' | 'offline';
-type Choice = 'close' | 'list' | 'delete' | 'refresh' | 'copy';
+type Choice = 'close' | 'list' | 'refresh' | 'copy';
 
 function related(tasks: Summary[], key?: string) {
   return key ? tasks.filter(task => task.links.some(link => link.key === key)) : tasks;
@@ -88,6 +89,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
   const dirty = view === 'form' && JSON.stringify(draft) !== JSON.stringify(original);
   const protectedDraft = dirty || !!pending;
   const busyRef = useRef(false);
+  const undo = useTrashNotice(language);
 
   function source(): Source {
     return { key: current!.key, revision: current!.revision, element: fragment.element };
@@ -158,6 +160,12 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         const others = previous.tasks.filter(task => task.id !== input.id);
         return { ...previous, tasks: value ? [value, ...others] : others };
       });
+      if (input.action === 'delete') {
+        reset('list');
+        undo.show('task', input.id, input.revision);
+        return;
+      }
+      if (input.action === 'restore') return;
       if (!value || view === 'pickTask') reset('list');
       else showCard(value);
       setSaved(true);
@@ -218,7 +226,6 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
       void send({ action: 'create', id: crypto.randomUUID(), title: draft.title,
         description: draft.description, project: draft.project, milestones: draft.milestones, proof: draft.proof });
     }
-    if (choice === 'delete' && card) void send({ action: 'delete', ...target(card) });
   }
   function submit() {
     if (pending || !draft.title.trim() || choice || (card && !dirty) || conflict) return;
@@ -315,19 +322,22 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
             })}
             <div className="task-actions">
               <button disabled={dirty} onClick={() => reset('pickNote')}>{t.linkNote}</button>
-              <button disabled={dirty} className="danger" onClick={() => setChoice('delete')}>{t.delete}</button>
+              <button disabled={dirty} className="danger"
+                onClick={() => send({ action: 'delete', ...target(card) })}>{t.delete}</button>
             </div>
           </section>}
         </>}
       </fieldset>
     </div>
+    {view === 'list' && undo.render(busy || !!pending, ({ id, revision }) =>
+      send({ action: 'restore', id, revision, operation: crypto.randomUUID() }))}
     {(choice || error || busy || saved || (view === 'form' && (!card || dirty))) && <footer className="task-footer">
       {choice ? <>
-        <p role="alert">{choice === 'delete' ? t.confirmDelete : choice === 'copy' ? t.copied : t.discard}</p>
+        <p role="alert">{choice === 'copy' ? t.copied : t.discard}</p>
         <div className="task-actions">
           <button onClick={() => setChoice(undefined)}>{t.cancel}</button>
-          <button className={choice === 'delete' ? 'danger' : 'primary'} onClick={() => confirm(choice)}>
-            {choice === 'delete' ? t.delete : choice === 'copy' ? t.copy : t.confirmDiscard}
+          <button className="primary" onClick={() => confirm(choice)}>
+            {choice === 'copy' ? t.copy : t.confirmDiscard}
           </button>
         </div>
       </> : <>

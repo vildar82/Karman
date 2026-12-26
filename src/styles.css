@@ -194,7 +194,45 @@ h2 {
 .note-list .open { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .note-list .remove { color: var(--tg-theme-destructive-text-color, #bb3035); }
 [data-theme="dark"] .remove { color: var(--tg-theme-destructive-text-color, #ff8989); }
-.question { width: 100%; overflow-wrap: anywhere; padding: 8px 0; }
+.trash-notice {
+  --safe: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
+  --bottom: calc(12px + var(--safe) + var(--tg-content-safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(380px, 100% - 24px);
+  margin: 8px auto var(--bottom);
+  padding: 6px 8px 6px 16px;
+  border-radius: 16px;
+  background: #24344a;
+  color: #fff;
+  box-shadow: 0 4px 20px #08122433;
+  font: 500 14px/1.35 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+[data-theme="dark"] .trash-notice { background: #e5edfb; color: #15263f; }
+.notes .trash-notice {
+  position: fixed;
+  inset: auto 0 var(--bottom);
+  margin-block: 0;
+}
+.notes:has(.trash-notice) { padding-bottom: 120px; }
+body:has(dialog[open]) .notes .trash-notice { display: none; }
+.trash-notice button, .tasks-dialog .trash-notice button, .tasks-dialog .trash-notice button:enabled:hover {
+  min-height: 44px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 0;
+  border-radius: 11px;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  padding: 8px 10px;
+}
+.trash-notice button:focus-visible, .tasks-dialog .trash-notice button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 
 .brand { flex-wrap: wrap; }
 .brand .trash-launch { margin-left: 0; padding: 10px; }
