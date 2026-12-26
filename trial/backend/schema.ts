@@ -19,3 +19,18 @@ export const notes = table('notes', {
   updated: integer('updated').notNull(),
   deleted: integer('deleted'),
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
+
+export const taskCards = table('task_cards', {
+  owner: integer('owner').notNull(),
+  id: text('id').notNull(),
+  number: integer('number').notNull(),
+  title: text('title').notNull(),
+  project: text('project').notNull(),
+  status: text('status').notNull(),
+  details: text('details').notNull(),
+  links: text('links').notNull(),
+  revision: integer('revision').notNull(),
+  operation: text('operation').notNull(),
+  updated: integer('updated').notNull(),
+  deleted: integer('deleted').notNull(),
+}, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));

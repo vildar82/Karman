@@ -1,26 +1,7 @@
-import { DatabaseSync } from 'node:sqlite';
+import { database } from './testDatabase.js';
 import { expect, test } from '@playwright/test';
 import { note } from './backend/lib/note.js';
-import type { Database, Request } from './backend/lib/note.js';
-
-function database(seed = false): Database {
-  const sql = new DatabaseSync(':memory:');
-  sql.exec('CREATE TABLE trial_notes(owner INTEGER PRIMARY KEY, id TEXT, revision INTEGER, content TEXT)');
-  if (seed) {
-    sql.exec(`INSERT INTO trial_notes VALUES (7,'sketch',6,'{"version":1,"elements":[{"id":"stroke"}]}')`);
-  }
-  sql.exec('ALTER TABLE trial_notes ADD COLUMN title TEXT');
-  sql.exec(`CREATE TABLE notes(owner INTEGER, id TEXT, title TEXT, revision INTEGER, content TEXT,
-    updated INTEGER, PRIMARY KEY(owner,id))`);
-  sql.exec('ALTER TABLE trial_notes ADD COLUMN updated INTEGER');
-  sql.exec('ALTER TABLE trial_notes ADD COLUMN deleted INTEGER');
-  sql.exec('ALTER TABLE notes ADD COLUMN deleted INTEGER');
-  return {
-    async all(query, params) { return sql.prepare(query).all(params); },
-    async get(query, params) { return sql.prepare(query).get(params) ?? null; },
-    async run(query, params) { return { rowsAffected: Number(sql.prepare(query).run(params).changes) }; },
-  };
-}
+import type { Request } from './backend/lib/note.js';
 
 test('isolates accounts and rejects stale writes atomically', async () => {
   const db = database();
@@ -98,6 +79,7 @@ test('switches notes, restores editable text, retries and saves a conflicting dr
       onEvent(name, cb) { window.light = () => { this.colorScheme = 'light'; cb(); }; },
       Serverless: {
         call(name, input, callback) {
+          if (name === 'tasks') return callback(null, { tasks: [], notes: [] });
           if (name !== 'note') throw Error('Unexpected endpoint');
           window.invoke(input).then(result => callback(null, result), () => callback(Error('Offline')));
         }
@@ -167,7 +149,10 @@ test('shows the existing drawing on a narrow dark Telegram screen without rewrit
     contentType: 'application/javascript',
     body: `window.Telegram = { WebApp: { ready() {}, expand() {}, colorScheme: 'dark',
       initDataUnsafe: { user: { language_code: 'ru' } },
-      Serverless: { call(name, input, done) { window.invoke(input).then(row => done(null, row)); } }
+      Serverless: { call(name, input, done) {
+        if (name === 'tasks') return done(null, { tasks: [], notes: [] });
+        window.invoke(input).then(row => done(null, row));
+      } }
     } };`,
   }));
   await page.goto('/');
@@ -193,7 +178,10 @@ test('autosaves the first drawing title and restores it after reopening', async 
   await page.route('https://telegram.org/js/**', route => route.fulfill({
     contentType: 'application/javascript',
     body: `window.Telegram = { WebApp: { ready() {}, expand() {}, initDataUnsafe: { user: { language_code: 'ru' } },
-      Serverless: { call(name, input, done) { window.invoke(input).then(row => done(null, row)); } }
+      Serverless: { call(name, input, done) {
+        if (name === 'tasks') return done(null, { tasks: [], notes: [] });
+        window.invoke(input).then(row => done(null, row));
+      } }
     } };`,
   }));
   await page.goto('/');

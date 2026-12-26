@@ -1,3 +1,4 @@
+import { unlinkDeletedNote } from './tasks.js';
 import { matches } from './search.js';
 
 type Params = Record<string, string | number>;
@@ -46,7 +47,9 @@ export async function note(db: Database, owner: number, input: Request) {
       `UPDATE ${table} SET deleted = 1, content = '', title = '', revision = revision + 1
        WHERE owner = :owner AND id = :id AND revision = :revision AND deleted IS NULL`,
       { ':owner': owner, ':id': input.id, ':revision': input.revision });
-    return result.rowsAffected === 1 ? { deleted: true } : { conflict: true };
+    if (result.rowsAffected !== 1) return { conflict: true };
+    await unlinkDeletedNote(db, owner, (input.legacy ? 'first:' : 'note:') + input.id);
+    return { deleted: true };
   }
   if (input.action === 'open') {
     return db.get(

@@ -1,0 +1,163 @@
+export const sections = ['inbox', 'next', 'doing', 'waiting', 'backlog', 'archive'] as const;
+export const milestones = ['implemented', 'merged', 'released', 'accepted'] as const;
+export type Section = typeof sections[number];
+export type Milestone = typeof milestones[number];
+
+export type NoteRef = { key: string; title: string | null; revision: number };
+export type Source = { key: string; revision: number; element?: string };
+export type Link = { key: string; revision: number; element?: string };
+export type Fields = {
+  title: string;
+  project: string;
+  description: string;
+  status: Section;
+  proof: string;
+  milestones: Milestone[];
+};
+export type Card = Fields & {
+  id: string;
+  number: number;
+  revision: number;
+  links: Link[];
+  created: number;
+  updated: number;
+  completed: number | null;
+  history: { at: number; proof: string }[];
+};
+export type StoredCard = Card & { operation: string; deleted: boolean };
+export type Summary = Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' | 'revision' | 'updated'>;
+export type Board = { tasks: Summary[]; notes: NoteRef[] };
+type Existing = { id: string; revision: number; operation: string };
+export type Mutation =
+  | { action: 'create'; id: string; title: string; project?: string; description?: string;
+      proof?: string; milestones?: Milestone[]; source?: Source }
+  | Existing & (
+    | { action: 'edit'; fields: Fields }
+    | { action: 'attach'; source: Source }
+    | { action: 'detach'; key: string; linkRevision: number }
+    | { action: 'delete' }
+  );
+export type TaskRequest = { action: 'board' } | { action: 'read'; id: string } | Mutation;
+export type Failure = { ok: false; error: 'missing' | 'conflict' | 'limit' | 'note' | 'invalid' };
+export type Result = Failure | { ok: true; card: Card | null; replay?: true };
+export type TaskApi = {
+  board(): Promise<Board>;
+  read(id: string): Promise<Card | null>;
+  change(input: Mutation): Promise<Result>;
+};
+
+export function newFields(): Fields {
+  return { title: '', description: '', project: '', status: 'inbox', milestones: [], proof: '' };
+}
+
+export function isId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+}
+
+function noteKey(key: string) {
+  return typeof key === 'string' && /^(first|note):[A-Za-z0-9_-]{1,128}$/.test(key);
+}
+
+function sourceValid(s: Source) {
+  return s && noteKey(s.key) && Number.isSafeInteger(s.revision) && s.revision >= 0 &&
+    (s.element === undefined || (typeof s.element === 'string' && /^[\w-]{1,128}$/.test(s.element)));
+}
+
+function validText(value: string, max: number) {
+  return typeof value === 'string' && value.length <= max;
+}
+
+function validMilestones(values: Milestone[]) {
+  return Array.isArray(values) && values.length <= milestones.length && values.every(m => milestones.includes(m));
+}
+
+export function validMutation(input: Mutation): boolean {
+  if (!input || !isId(input.id)) return false;
+  if (input.action === 'create') {
+    return validText(input.title, 200) && !!input.title.trim() &&
+      (input.project === undefined || validText(input.project, 100)) &&
+      (input.description === undefined || validText(input.description, 16000)) &&
+      (input.proof === undefined || validText(input.proof, 2000)) &&
+      (input.milestones === undefined || validMilestones(input.milestones)) &&
+      (input.source === undefined || sourceValid(input.source));
+  }
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1 || !isId(input.operation)) return false;
+  if (input.action === 'attach') return !!sourceValid(input.source);
+  if (input.action === 'detach') {
+    return noteKey(input.key) && Number.isSafeInteger(input.linkRevision) && input.linkRevision > 0;
+  }
+  if (input.action !== 'edit') return input.action === 'delete';
+  const f = input.fields;
+  return !!f && validText(f.title, 200) && !!f.title.trim() && validText(f.project, 100) &&
+    validText(f.description, 16000) && validText(f.proof, 2000) && sections.includes(f.status) &&
+    (f.status !== 'archive' || !!f.proof.trim()) && validMilestones(f.milestones);
+}
+
+export function summary(card: Card): Summary {
+  const { id, title, project, number, status, updated, revision, links } = card;
+  return { id, number, title, project, status, updated, revision, links };
+}
+
+export function visible<T extends Pick<Card, 'links'>>(card: T, notes: NoteRef[]): T {
+  const keys = new Set(notes.map(n => n.key));
+  return { ...card, links: card.links.filter(link => keys.has(link.key)) };
+}
+
+export function publicCard({ operation, deleted, ...card }: StoredCard): Card | null {
+  return deleted ? null : card;
+}
+
+export function sourceOf(input: Mutation) {
+  return input.action === 'attach' || input.action === 'create' ? input.source : undefined;
+}
+
+export function hasElement(elements: { id: string; isDeleted?: boolean }[], id: string) {
+  return elements.some(element => element.id === id && !element.isDeleted);
+}
+
+function link(source: Source, revision: number): Link {
+  return source.element ? { key: source.key, element: source.element, revision } : { key: source.key, revision };
+}
+
+// A card, its links and its change token are one compare-and-swap unit.
+export function prepare(input: Mutation, current: StoredCard | undefined, now: number): StoredCard | Result {
+  if (!validMutation(input)) return { ok: false, error: 'invalid' };
+  const operation = input.action === 'create' ? input.id : input.operation;
+  if (current?.operation === operation &&
+      (input.action === 'create' ? current.revision === 1 : current.revision === input.revision + 1)) {
+    return { ok: true, card: publicCard(current), replay: true };
+  }
+  if (input.action === 'create') {
+    if (current) return { ok: false, error: 'conflict' };
+    return {
+      ...newFields(), id: input.id, number: 0, operation, revision: 1, created: now, updated: now,
+      title: input.title.trim(), project: input.project?.trim() ?? '', description: input.description ?? '',
+      proof: input.proof?.trim() ?? '', milestones: [...new Set(input.milestones ?? [])],
+      links: input.source ? [link(input.source, 1)] : [], deleted: false, completed: null, history: [],
+    };
+  }
+  if (!current || current.deleted) return { ok: false, error: 'missing' };
+  if (current.revision !== input.revision) return { ok: false, error: 'conflict' };
+  const revision = current.revision + 1;
+  const next = { ...current, operation, revision, updated: Math.max(now, current.updated + 1) };
+  if (input.action === 'delete') {
+    return { ...next, ...newFields(), links: [], completed: null, history: [], deleted: true };
+  }
+  if (input.action === 'attach') {
+    if (current.links.some(l => l.key === input.source.key)) return { ok: true, card: publicCard(current) };
+    return { ...next, links: [...current.links, link(input.source, revision)] };
+  }
+  if (input.action === 'detach') {
+    const links = current.links.filter(l => l.key !== input.key || l.revision !== input.linkRevision);
+    if (links.length === current.links.length) return { ok: false, error: 'conflict' };
+    return { ...next, links };
+  }
+  const { title, project, description, status, proof, milestones } = input.fields;
+  const completed = status === 'archive' ? current.completed ?? next.updated : null;
+  const record = completed && (!current.completed || proof.trim() !== current.proof);
+  return {
+    ...next, title: title.trim(), project: project.trim(), description, status, proof: proof.trim(),
+    completed, milestones: [...new Set(milestones)],
+    history: record ? [...current.history, { at: next.updated, proof: proof.trim() }] : current.history,
+  };
+}

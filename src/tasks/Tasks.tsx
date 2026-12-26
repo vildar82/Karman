@@ -1,0 +1,323 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { newFields } from '../../trial/backend/lib/taskModel';
+import type { Board, Card, Failure, Fields, Link, Mutation, NoteRef, Source } from '../../trial/backend/lib/taskModel';
+import type { Summary, TaskApi } from '../../trial/backend/lib/taskModel';
+import { messages } from '../i18n';
+import type { Language } from '../i18n';
+import { taskLabels } from './labels';
+import { fieldsOf, TaskForm } from './TaskForm';
+import { TaskList } from './TaskList';
+import './tasks.css';
+
+type CurrentNote = NoteRef & {
+  selection: () => { title: string; element?: string };
+  focus: (element?: string) => void;
+};
+type Props = {
+  api: TaskApi;
+  language: Language;
+  current?: CurrentNote;
+  openNote: (key: string, element?: string) => Promise<boolean>;
+  protect?: (active: boolean) => void;
+  disabled?: boolean;
+};
+type View = 'list' | 'form' | 'pickTask' | 'pickNote';
+type ErrorKey = Failure['error'] | 'failed' | 'offline';
+type Choice = 'close' | 'list' | 'delete' | 'refresh' | 'copy';
+
+function related(tasks: Summary[], key?: string) {
+  return key ? tasks.filter(task => task.links.some(link => link.key === key)) : tasks;
+}
+
+export function Tasks(props: Props) {
+  const { current, language, disabled, api } = props;
+  const [fragment, setFragment] = useState<ReturnType<CurrentNote['selection']>>();
+  const [count, setCount] = useState(0);
+  const key = current?.key;
+  useEffect(() => {
+    if (!key || fragment) return;
+    let active = true;
+    void api.board().then(board => {
+      if (active) setCount(related(board.tasks, key).length);
+    }).catch(() => { if (active) setCount(0); });
+    return () => { active = false; };
+  }, [key, api, fragment]);
+
+  const t = taskLabels[language];
+  return <>
+    <button className="task-launch" disabled={disabled}
+      onClick={() => setFragment(current?.selection() ?? { title: '' })}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m3 6 2 2 4-4m-6 13 2 2 4-4M13 6h8m-8 11h8" />
+      </svg>
+      {t.tasks}{key && count > 0 ? ' · ' + count : ''}
+    </button>
+    {fragment && createPortal(<TaskDialog {...props} fragment={fragment} close={() => setFragment(undefined)} />,
+      document.body)}
+  </>;
+}
+
+function TaskDialog({ api, current, language, openNote, protect, fragment, close }: Props & {
+  fragment: ReturnType<CurrentNote['selection']>;
+  close: () => void;
+}) {
+  const t = taskLabels[language];
+  const dialog = useRef<HTMLDialogElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const [board, setBoard] = useState<Board>();
+  const [view, setView] = useState<View>('list');
+  const [card, setCard] = useState<Card>();
+  const [draft, setDraft] = useState<Fields>(newFields);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorKey>();
+  const [pending, setPending] = useState<Mutation>();
+  const [choice, setChoice] = useState<Choice>();
+  const [saved, setSaved] = useState(false);
+  const [noteQuery, setNoteQuery] = useState('');
+  const [linkedOnly, setLinkedOnly] = useState(!!current);
+  const [origin, setOrigin] = useState<Source>();
+  const [newId, setNewId] = useState('');
+  const original = card ? fieldsOf(card) : { ...newFields(), title: origin ? fragment.title : '' };
+  const dirty = view === 'form' && JSON.stringify(draft) !== JSON.stringify(original);
+  const protectedDraft = dirty || !!pending;
+  const busyRef = useRef(false);
+
+  function source(): Source {
+    return { key: current!.key, revision: current!.revision, element: fragment.element };
+  }
+  function title(n: NoteRef) {
+    return (n.title ?? t.first) || messages[language].untitledNote;
+  }
+  function reset(next: View) {
+    setView(next);
+    setChoice(undefined);
+    setError(undefined);
+    setSaved(false);
+    setPending(undefined);
+    setNoteQuery('');
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }
+  function showCard(value?: Card) {
+    reset('form');
+    setCard(value);
+    setDraft(value ? fieldsOf(value) : { ...newFields(), title: linkedOnly ? fragment.title : '' });
+    setOrigin(!value && linkedOnly && current ? source() : undefined);
+    if (!value) setNewId(crypto.randomUUID());
+  }
+  async function load(work: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setError(undefined);
+    setBusy(true);
+    try { await work(); }
+    catch { setError('failed'); }
+    finally { busyRef.current = false; setBusy(false); }
+  }
+  function refresh() {
+    return load(async () => {
+      setBoard(await api.board());
+      if (view === 'pickNote' && card) {
+        const latest = await api.read(card.id);
+        if (latest) { setCard(latest); setDraft(fieldsOf(latest)); }
+        else { reset('list'); setError('missing'); }
+      }
+    });
+  }
+  function read(id: string) {
+    return load(async () => {
+      const value = await api.read(id);
+      if (!value) { setError('missing'); return; }
+      showCard(value);
+    });
+  }
+  async function send(input: Mutation) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setChoice(undefined);
+    setPending(input);
+    setError(undefined);
+    setSaved(false);
+    try {
+      const result = await api.change(input);
+      setPending(undefined);
+      if (!result.ok) { setError(result.error); return; }
+      const value = result.card;
+      setBoard(previous => {
+        if (!previous) return previous;
+        const others = previous.tasks.filter(task => task.id !== input.id);
+        return { ...previous, tasks: value ? [value, ...others] : others };
+      });
+      if (!value || view === 'pickTask') reset('list');
+      else showCard(value);
+      setSaved(true);
+    } catch { setError('offline'); }
+    finally { busyRef.current = false; setBusy(false); }
+  }
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    void refresh();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    if (!protectedDraft) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    protect?.(true);
+    return () => { window.removeEventListener('beforeunload', warn); protect?.(false); };
+  }, [protectedDraft, protect]);
+
+  function leave(where: 'list' | 'close') {
+    if (busyRef.current) return;
+    if (protectedDraft) { setChoice(where); return; }
+    if (where === 'close') close();
+    else reset(view === 'pickNote' ? 'form' : 'list');
+  }
+  function confirm(choice: Choice) {
+    setChoice(undefined);
+    if (choice === 'close') close();
+    if (choice === 'list') reset('list');
+    if (choice === 'refresh' && card) void read(card.id);
+    if (choice === 'copy') {
+      setLinkedOnly(false);
+      void send({ action: 'create', id: crypto.randomUUID(), title: draft.title,
+        description: draft.description, project: draft.project, milestones: draft.milestones, proof: draft.proof });
+    }
+    if (choice === 'delete' && card) void send({ action: 'delete', ...target(card) });
+  }
+  function submit() {
+    if (pending || !draft.title.trim() || choice) return;
+    if (card) void send({ action: 'edit', ...target(card), fields: draft });
+    else void send({ action: 'create', id: newId, title: draft.title,
+      project: draft.project, description: draft.description, source: origin });
+  }
+  function target(task: Summary) {
+    return { id: task.id, revision: task.revision, operation: crypto.randomUUID() };
+  }
+  function go(link: Link) {
+    if (link.key === current?.key) {
+      close();
+      current.focus(link.element);
+    } else void load(async () => {
+      if (await openNote(link.key, link.element)) close();
+      else setError('note');
+    });
+  }
+  const tasks = related(board?.tasks ?? [], linkedOnly ? current?.key : undefined);
+  const choices = board?.notes.filter(n => !card?.links.some(l => l.key === n.key)) ?? [];
+  const matches = choices.filter(n => title(n).toLowerCase().includes(noteQuery.trim().toLowerCase()));
+  const heading = view === 'form' ? (card ? '#' + card.number : t.newTask)
+    : view === 'pickNote' ? t.linkNote : view === 'pickTask' ? t.linkTask : t.tasks;
+  const conflict = error === 'conflict' || error === 'missing';
+
+  return <dialog ref={dialog} className="tasks-dialog" aria-label={t.tasks}
+    onCancel={e => { e.preventDefault(); if (choice) setChoice(undefined); else leave('close'); }}>
+    <header className="task-bar">
+      {view !== 'list' && <button className="task-icon" disabled={busy} onClick={() => leave('list')}
+        aria-label={view === 'pickNote' ? t.cancel : t.back}>‹</button>}
+      <h2>{heading}</h2>
+      {view === 'form' && card && <span data-section={card.status} className="current-section">
+        <span className="status-dot" />{t[card.status]}</span>}
+      {view === 'list' && <button className="task-icon reload" disabled={busy} aria-label={t.reload}
+        onClick={refresh}>↻</button>}
+      <button className="task-icon close" disabled={busy} onClick={() => leave('close')}
+        aria-label={t.close}>×</button>
+    </header>
+    <div ref={scroll} className="task-body">
+      <fieldset disabled={busy || !!pending || !!choice} className="task-controls">
+        {view === 'list' && board && <>
+          {current && <div className="task-scope">
+            <button aria-pressed={linkedOnly} onClick={() => setLinkedOnly(true)}>{t.linkedTasks}</button>
+            <button aria-pressed={!linkedOnly} onClick={() => setLinkedOnly(false)}>{t.board}</button>
+          </div>}
+          {linkedOnly && current && <p className="task-context">{title(current)}</p>}
+          <div className="task-actions">
+            <button className="primary" onClick={() => showCard()}>{linkedOnly ? t.fromNote : t.add}</button>
+            {linkedOnly && <button onClick={() => reset('pickTask')}>{t.linkTask}</button>}
+          </div>
+          <TaskList key={String(linkedOnly)} text={t} tasks={tasks} choose={task => read(task.id)}
+            empty={linkedOnly ? t.emptyNote : t.empty} />
+        </>}
+        {view === 'pickTask' && board && current && <TaskList text={t} picker empty={t.noOther}
+          tasks={board.tasks.filter(task => !task.links.some(l => l.key === current.key))}
+          choose={task => send({ action: 'attach', ...target(task), source: source() })} />}
+        {view === 'pickNote' && card && <>
+          <input type="search" className="task-input" aria-label={t.searchNotes} placeholder={t.searchNotes}
+            value={noteQuery} onChange={e => setNoteQuery(e.target.value)} />
+          {!matches.length && <p className="tasks-empty">{choices.length ? t.noMatches : t.noOther}</p>}
+          {matches.map(n => <button key={n.key} className="task-row"
+            onClick={() => send({ action: 'attach', ...target(card), source: { key: n.key, revision: n.revision } })}>
+            <span className="task-row-body">{title(n)}</span><span aria-hidden="true">+</span>
+          </button>)}
+        </>}
+        {view === 'form' && <>
+          <TaskForm key={card?.id ?? newId} language={language} card={card} fields={draft}
+            origin={origin && current ? title(current) : undefined} fragment={!!origin?.element}
+            update={value => { setDraft(value); setSaved(false); if (!conflict) setError(undefined); }}
+            submit={submit} />
+          {card && <section className="task-links">
+            <h3>{t.linked} · {card.links.length}</h3>
+            {dirty && <p className="notice">{t.saveFirst}</p>}
+            {!card.links.length && <p className="notice">{t.emptyLinks}</p>}
+            {card.links.map(link => {
+              const note = board?.notes.find(n => n.key === link.key);
+              const label = note ? title(note) : messages[language].untitledNote;
+              return <div className="task-link" key={link.key}>
+                <button disabled={dirty} onClick={() => go(link)}>
+                  {label}{link.element && <small>{t.fragment}</small>}
+                </button>
+                <button disabled={dirty} aria-label={t.detach + ' · ' + label} onClick={() => send({
+                  action: 'detach', ...target(card), key: link.key, linkRevision: link.revision,
+                })}>{t.detach}</button>
+              </div>;
+            })}
+            <div className="task-actions">
+              <button disabled={dirty} onClick={() => reset('pickNote')}>{t.linkNote}</button>
+              <button disabled={dirty} className="danger" onClick={() => setChoice('delete')}>{t.delete}</button>
+            </div>
+          </section>}
+        </>}
+      </fieldset>
+    </div>
+    {(choice || error || busy || saved || view === 'form') && <footer className="task-footer">
+      {choice ? <>
+        <p role="alert">{choice === 'delete' ? t.confirmDelete : choice === 'copy' ? t.copied : t.discard}</p>
+        <div className="task-actions">
+          <button onClick={() => setChoice(undefined)}>{t.cancel}</button>
+          <button className={choice === 'delete' ? 'danger' : 'primary'} onClick={() => confirm(choice)}>
+            {choice === 'delete' ? t.delete : choice === 'copy' ? t.copy : t.confirmDiscard}
+          </button>
+        </div>
+      </> : <>
+        {error && <p role="alert">{t[error]}</p>}
+        <div className="task-actions">
+          {busy ? <span role="status">{pending ? t.saving : t.loading}</span> : <>
+            {saved && <span role="status">{t.saved}</span>}
+            {pending && <button className="primary" onClick={() => send(pending)}>{t.retry}</button>}
+            {!pending && (error === 'failed' || (error && view !== 'form' && view !== 'list')) &&
+              <button onClick={refresh}>{t.reload}</button>}
+            {conflict && card && view === 'form' && <>
+              {error !== 'missing' && <button onClick={() => setChoice('refresh')}>{t.latest}</button>}
+              {dirty && <button onClick={() => setChoice('copy')}>{t.copy}</button>}
+            </>}
+            {error === 'note' && origin &&
+              <button onClick={() => { setOrigin(undefined); setLinkedOnly(false); setError(undefined); }}>
+                {t.unlinked}
+              </button>}
+            {view === 'form' && !pending && <>
+              <button onClick={() => leave('list')}>{card && !dirty ? t.back : t.cancel}</button>
+              {(!card || dirty) && !conflict && <button className="primary" form="task-form" type="submit"
+                disabled={!draft.title.trim() || (draft.status === 'archive' && !draft.proof.trim())}>
+                {card ? t.save : t.confirm}
+              </button>}
+            </>}
+          </>}
+        </div>
+      </>}
+    </footer>}
+  </dialog>;
+}
