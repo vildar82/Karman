@@ -1,0 +1,173 @@
+/// <reference path="../trial/backend/sdk.d.ts" />
+import { beforeEach, expect, test, vi } from 'vitest';
+import { api, db } from 'sdk';
+import message from '../trial/backend/handlers/message';
+import callback from '../trial/backend/handlers/callback_query';
+import managed from '../trial/backend/handlers/managed_bot';
+import { database } from '../trial/testDatabase';
+import { agentReply } from '../trial/backend/lib/agent';
+import { note } from '../trial/backend/lib/note';
+
+vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn(), getChat: vi.fn(),
+  answerCallbackQuery: vi.fn(async () => true), editMessageText: vi.fn(async () => true) } }));
+const user = { id: 7, is_bot: false };
+const bot = { id: 7000000001, is_bot: true };
+const event = { user, bot };
+const register = () => managed(event, { update: { managed_bot: event } });
+const input = (text: string, from = user, message_id = 2) =>
+  ({ chat: { id: from.id, type: 'private' }, from, text, message_id });
+const allow = () => agentReply(db, input('/allow ' + bot.id));
+async function run(op: string, args = {}, request = crypto.randomUUID()) {
+  const reply = await agentReply(db, input('/k ' + JSON.stringify({ request, op, ...args }), bot));
+  expect(reply).toMatch('K1 ' + request + ' ');
+  expect(reply!.length).toBeLessThanOrEqual(4096);
+  return JSON.parse(reply!.slice(40));
+}
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.mocked(api.getChat).mockResolvedValue({ id: bot.id, username: 'GardenBot' });
+  Object.assign(db, database(true));
+  await db.run('CREATE TABLE managed_bots(bot INTEGER PRIMARY KEY, creator INTEGER, disputed INTEGER, permission INTEGER)', {});
+  await register();
+});
+
+test('only private direct messages and explicit grants from the creator work', async () => {
+  const grant = input('/allow ' + bot.id);
+  for (const change of [{ chat: { id: 7, type: 'group' } }, { forward_origin: {} },
+    { via_bot: {} }, { business_connection_id: 'x' }, { chat: { type: 'private', id: 8 } }]) {
+    expect(await agentReply(db, { ...grant, ...change })).toBeUndefined();
+  }
+  await agentReply(db, input(grant.text, { ...user, id: 8 }));
+  expect(await run('notes')).toEqual({ error: 'denied' });
+  await message(input('/agents'));
+  expect(api.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 7,
+    text: expect.stringContaining(String(bot.id)) }));
+  await allow();
+  expect((await run('notes')).data).toHaveLength(1);
+  await agentReply(db, input('/revoke ' + bot.id, user, 4));
+  await allow();
+  expect(await run('notes')).toEqual({ error: 'denied' });
+});
+
+test('managed bot updates close an existing grant and ownership disputes block new grants', async () => {
+  await allow();
+  await register();
+  expect(await run('tasks')).toEqual({ error: 'denied' });
+  const changed = { user: { ...user, id: 8 }, bot };
+  await managed(changed, { update: { managed_bot: changed } });
+  await agentReply(db, input('/allow ' + bot.id, user, 5));
+  expect(await run('tasks')).toEqual({ error: 'denied' });
+});
+
+test('agent cannot select owner or read foreign items, delete or overwrite a drawing', async () => {
+  await allow();
+  await note(db, 8, { action: 'put', id: 'foreign', title: 'private', revision: 0,
+    content: '{"version":1,"elements":[]}' });
+  expect(await run('notes', { owner: 8 })).toEqual({ error: 'invalid' });
+  expect(await run('note-read', { key: 'note:foreign' })).toEqual({ error: 'missing' });
+  expect(await run('note-delete', { key: 'first:sketch', revision: 6 })).toEqual({ error: 'invalid' });
+  const edit = { key: 'first:sketch', revision: 6, text: 'Двор', title: 'План' };
+  expect((await run('note-edit', edit)).revision).toBe(7);
+  expect(await run('note-edit', edit)).toEqual({ error: 'conflict' });
+  expect((await run('notes', { query: 'двор' })).data).toHaveLength(1);
+  const row = await note(db, 7, { action: 'load' }) as { content: string };
+  expect(JSON.parse(row.content).elements).toMatchObject([{ id: 'stroke' }, { text: 'Двор' }]);
+});
+
+test('create, link, edit, search and unlink with revision checks', async () => {
+  await allow();
+  const request = crypto.randomUUID();
+  const { key } = await run('note-create', { title: 'Garden', text: 'tree' }, request);
+  expect((await run('note-create', { title: 'Duplicate' }, request)).error).toBe('conflict');
+  expect((await run('note-read', { key })).data.text).toBe('tree');
+  const fields = { title: 'Plant', project: 'Home', description: 'oak' };
+  const id = crypto.randomUUID();
+  await run('task-create', { fields }, id);
+  await run('task-create', { fields }, id);
+  expect((await run('tasks', { query: 'home' })).data).toHaveLength(1);
+  expect((await run('task-link', { id, revision: 1, key, noteRevision: 1 })).revision).toBe(2);
+  expect((await run('task-edit', { id, revision: 1, fields })).error).toBe('conflict');
+  expect((await run('task-edit', { id, revision: 2, fields: { status: 'doing' } })).revision).toBe(3);
+  expect((await run('task-read', { id })).data).toMatchObject({ ...fields, status: 'doing', links: [{ key }] });
+  expect((await run('task-unlink', { id, revision: 3, key, linkRevision: 2 })).revision).toBe(4);
+  expect((await run('task-read', { id })).data.links).toEqual([]);
+});
+
+test('long text can be read across bounded Telegram replies', async () => {
+  await allow();
+  const text = '🌱'.repeat(1800);
+  const { key } = await run('note-create', { title: 'test', text });
+  let offset = 0, value = '';
+  do {
+    const part = await run('note-read', { key, offset });
+    value += part.part;
+    offset = part.next;
+  } while (offset);
+  expect(JSON.parse(value).text).toBe(text);
+});
+
+function click(data: string, message_id: number, owner = user) {
+  return callback({ id: 'query', data, from: owner, message: {
+    date: 1, from: { id: 9116516595 }, message_id, chat: { id: owner.id, type: 'private' },
+  } });
+}
+
+function latestButton() {
+  const menu = vi.mocked(api.sendMessage).mock.calls.at(-1)![0];
+  expect(menu.protect_content).toBeFalsy();
+  const button = menu.reply_markup!.inline_keyboard[0][0];
+  if (!('callback_data' in button)) throw Error('No access button');
+  return button;
+}
+
+test('copyable menu grants and revokes once, never accepts old buttons or another owner', async () => {
+  await message(input('/agents'));
+  const grant = latestButton();
+  expect(grant.text).toContain('Разрешить · @GardenBot');
+  await click(grant.callback_data, 10, { ...user, id: 8 });
+  expect((await run('tasks')).error).toBe('denied');
+  await click(grant.callback_data, 10);
+  expect((await run('tasks')).data).toEqual([]);
+  const revoke = latestButton();
+  expect(revoke.text).toContain('Отозвать доступ · @GardenBot');
+  await click(revoke.callback_data, 12);
+  await click(grant.callback_data, 10);
+  expect((await run('tasks')).error).toBe('denied');
+  expect(api.editMessageText).toHaveBeenCalledTimes(2);
+  await click(latestButton().callback_data, 14);
+  expect((await run('tasks')).data).toEqual([]);
+});
+
+test('manual revocation invalidates a menu and failed name lookup falls back to ID', async () => {
+  await allow();
+  vi.mocked(api.getChat).mockRejectedValueOnce(Error('offline'));
+  await message(input('/agents'));
+  const button = latestButton();
+  expect(button.text).toContain(String(bot.id));
+  await agentReply(db, input('/revoke ' + bot.id, user, 11));
+  await click(button.callback_data, 10);
+  expect(api.editMessageText).not.toHaveBeenCalled();
+  expect((await run('notes')).error).toBe('denied');
+  await message(input('/k ' + JSON.stringify({ op: 'notes', request: crypto.randomUUID() }), bot));
+  expect(vi.mocked(api.sendMessage).mock.calls.at(-1)![0].protect_content).toBe(true);
+});
+
+test.each(['ru', 'en'])('private onboarding provides a copyable skill prompt without granting access (%s)', async language_code => {
+  const owner = { ...user, language_code };
+  for (const command of ['/start', '/agents']) {
+    await message(input(command, owner));
+    const keys = vi.mocked(api.sendMessage).mock.calls.at(-1)![0].reply_markup!.inline_keyboard.flat();
+    expect(keys).toContainEqual(expect.objectContaining({ callback_data: 'connect' }));
+  }
+  await click('connect', 11, owner);
+  const info = vi.mocked(api.sendMessage).mock.calls.at(-1)![0];
+  const [[copy], [link]] = info.reply_markup!.inline_keyboard;
+  if (!('copy_text' in copy) || !('url' in link)) throw Error('missing prompt');
+  expect(copy.copy_text.text.length).toBeLessThanOrEqual(256);
+  expect(copy.copy_text.text).toContain(link.url);
+  expect(info.text).toContain(copy.copy_text.text);
+  expect(info.protect_content).toBeFalsy();
+  expect(await run('ping')).toEqual({ error: 'denied' });
+  await allow();
+  expect(await run('ping')).toEqual({ connected: true });
+});

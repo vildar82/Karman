@@ -202,10 +202,11 @@ test('autosaves the first drawing title and restores it after reopening', async 
   await search.fill('ЕМА ДВ');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Удалить · Схема двора').click();
-  await button('Отмена').click();
+  await expect(page.getByText('Заметка в корзине')).toBeVisible();
+  await button('Восстановить').click();
+  await expect(search).toHaveValue('ЕМА ДВ');
   await expect(button('Схема двора')).toBeVisible();
   await button('Удалить · Схема двора').click();
-  await button('Удалить').click();
   await expect(page.getByText('Ничего не найдено')).toBeVisible();
   await page.reload();
   await expect(page.getByText('Пока нет заметок')).toBeVisible();

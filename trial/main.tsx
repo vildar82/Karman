@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
-import { Trash } from '../src/Trash';
+import { Trash, type TrashTarget, useTrashNotice } from '../src/Trash';
 import type { TrashItem } from './backend/lib/taskModel';
 import { NotesList } from '../src/App';
 import { getLanguage, messages } from '../src/i18n';
@@ -162,7 +162,8 @@ function Karman() {
   const [busy, setBusy] = useState(false);
 
   const [query, setQuery] = useState('');
-  const [deleteError, setDeleteError] = useState(false);
+  const undo = useTrashNotice(language);
+  const [trashError, setTrashError] = useState('');
   const [searching, setSearching] = useState(false);
   const sequence = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -171,7 +172,7 @@ function Karman() {
     clearTimeout(timer.current);
     sequence.current++;
     setQuery('');
-    setDeleteError(false);
+    setTrashError('');
     setBusy(false);
     setEntries(undefined);
     setAnchor(undefined);
@@ -201,7 +202,7 @@ function Karman() {
   function search(value: string) {
     setQuery(value);
     setSearching(true);
-    setDeleteError(false);
+    setTrashError('');
     setError(false);
     setBusy(true);
     const request = ++sequence.current;
@@ -224,14 +225,29 @@ function Karman() {
 
   async function remove(entry: Entry) {
     setBusy(true);
-    setDeleteError(false);
+    setTrashError('');
     try {
       const { id, revision, legacy } = entry;
       const result = await call({ action: 'delete', legacy: Boolean(legacy), id, revision }) as { deleted?: boolean };
-      if (!result.deleted) throw Error('Delete conflict');
+      if (result.deleted !== true) throw Error('Delete conflict');
       setEntries(items => items?.filter(item => item.id !== id || item.legacy !== legacy));
-    } catch { setDeleteError(true); }
+      undo.show(legacy ? 'first' : 'note', id, revision);
+    } catch { setTrashError(text.deleteError); }
     finally { setBusy(false); }
+  }
+
+  async function restoreNote({ kind, id, revision }: TrashTarget) {
+    const result = await call({ action: 'restore', legacy: kind === 'first', id, revision });
+    return (result as { restored?: boolean })?.restored === true;
+  }
+
+  async function restore(item: TrashTarget) {
+    setBusy(true);
+    try {
+      if (await restoreNote(item)) return search(query);
+      setTrashError(undo.labels.changed);
+    } catch { setTrashError(undo.labels.failed); }
+    setBusy(false);
   }
 
   async function open(entry: Pick<Entry, 'id' | 'legacy'>, element?: string) {
@@ -272,14 +288,12 @@ function Karman() {
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
     taskButton={<>
       <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft} />
-      <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => search(query)}
+      <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => { undo.clear(); search(query); }}
         list={() => call({ action: 'trash' }) as Promise<TrashItem[]>}
-        restoreNote={async ({ kind, id, revision }) => {
-          const result = await call({ action: 'restore', legacy: kind === 'first', id, revision });
-          return (result as { restored?: boolean })?.restored === true;
-        }} />
+        restoreNote={restoreNote} />
     </>}
-    error={deleteError ? text.deleteError : error ? labels.load : undefined}
+    notice={undo.render(busy, restore)}
+    error={trashError || (error ? labels.load : undefined)}
     query={query} search={search} remove={id => remove(find(id))} open={id => open(find(id))}
     createNote={() => {
       setError(false);

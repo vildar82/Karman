@@ -1,16 +1,18 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { retention, type TaskApi, type TrashItem } from '../trial/backend/lib/taskModel';
 import { messages, type Language } from './i18n';
 import { taskLabels } from './tasks/labels';
 
 const labels = {
   ru: {
+    taskMoved: 'Задача в корзине', noteMoved: 'Заметка в корзине',
     title: 'Корзина', empty: 'Корзина пуста', restore: 'Восстановить', note: 'Заметка', task: 'Задача',
     until: 'Удалится', hint: 'Храним 30 дней. Связи появятся, когда оба объекта восстановлены.',
     changed: 'Запись изменилась или срок истёк. Обновите корзину.',
     failed: 'Нет подтверждения. Обновите корзину и проверьте список.', done: 'Восстановлено',
   },
   en: {
+    taskMoved: 'Task in Trash', noteMoved: 'Note in Trash',
     title: 'Trash', empty: 'Trash is empty', restore: 'Restore', note: 'Note', task: 'Task',
     until: 'Expires', hint: 'Kept for 30 days. Links return when both items are restored.',
     changed: 'This item changed or expired. Refresh Trash.',
@@ -18,11 +20,44 @@ const labels = {
   },
 };
 
+export type TrashTarget = Pick<TrashItem, 'kind' | 'id' | 'revision'>;
+
+export function useTrashNotice(language: Language) {
+  const [notice, setNotice] = useState<TrashTarget & { expires: number }>();
+  const status = useRef<HTMLDivElement>(null);
+  const t = labels[language];
+
+  useEffect(() => {
+    if (!notice) return;
+    // The delete button has gone. Let Tab reach Restore without traversing the whole list.
+    if (document.activeElement === document.body) status.current?.focus({ preventScroll: true });
+    const timer = setTimeout(() => setNotice(current => current === notice ? undefined : current),
+      notice.expires - Date.now());
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  function show(kind: TrashTarget['kind'], id: string, revision: number) {
+    setNotice({ kind, id, revision: revision + 1, expires: Date.now() + 6000 });
+  }
+  function clear() { setNotice(undefined); }
+  function render(busy: boolean, restore: (item: TrashTarget) => void) {
+    if (!notice) return null;
+    return <div className="trash-notice" role="status" ref={status} tabIndex={-1}>
+      <span>{notice.kind === 'task' ? t.taskMoved : t.noteMoved}</span>
+      <button disabled={busy} onClick={() => {
+        clear();
+        if (Date.now() < notice.expires) restore(notice);
+      }}>{t.restore}</button>
+    </div>;
+  }
+  return { show, clear, render, labels: t };
+}
+
 export function Trash({ language, list, tasks, restoreNote, refresh, disabled }: {
   language: Language;
   list: () => Promise<TrashItem[]>;
   tasks: TaskApi;
-  restoreNote: (item: TrashItem) => Promise<boolean>;
+  restoreNote: (item: TrashTarget) => Promise<boolean>;
   refresh: () => void;
   disabled?: boolean;
 }) {

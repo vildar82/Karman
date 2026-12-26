@@ -1,10 +1,7 @@
-import { api } from 'sdk';
-
-type Message = {
-  chat: { id: number };
-  from?: { language_code?: string };
-  text?: string;
-};
+import { api, db } from 'sdk';
+import { agentReply, directSender, type Message } from '../lib/agent.js';
+import { sendMenu } from '../lib/agentMenu.js';
+import { connectButton } from '../lib/connect.js';
 
 const ru = {
   open: 'Открыть Карман',
@@ -16,13 +13,13 @@ const ru = {
 • Удалённое можно вернуть из корзины в течение 30 дней.
 
 Как работать с агентом
-У владельца должен быть отдельно настроен агент с навыком karman и Telegram CLI (tgcloud).
-Пишите агенту в личном чате. Этот бот сам запросы к заметкам не выполняет.
+Для персонального бота откройте /agents. Команды давайте своему агенту.
+Telegram CLI (tgcloud) нужен только администратору Кармана.
 
 «Прочитай заметку „Двор“».
 «Создай задачу „Купить семена“».
-«Нарисуй схему двора и покажи превью без записи».
-Если всё подходит — «Добавь эту схему в заметку „Двор“».`,
+«Найди заметки про сад».
+«Добавь в заметку „Двор“ список растений».`,
 };
 
 const en = {
@@ -35,21 +32,36 @@ const en = {
 • Restore deleted items from Trash within 30 days.
 
 Working with an agent
-The owner needs a separately configured agent with the karman skill and Telegram CLI (tgcloud).
-Message that agent privately. This bot does not process requests about your notes.
+Use /agents to manage your personal bot. Give instructions to your agent.
+Only the Karman administrator needs Telegram CLI (tgcloud).
 
 “Read the Courtyard note.”
 “Create a task to buy seeds.”
-“Draw a courtyard plan and show a preview without saving.”
-If it looks right, ask “Add this plan to the Courtyard note.”`,
+“Find my garden notes.”
+“Append a plant list to the Courtyard note.”`,
 };
 
 export default async function message(input: Message) {
+  if (/^\/agents(?:@karman_notes_bot)?\s*$/i.test(input.text ?? '')) {
+    const owner = directSender(input);
+    if (owner && input.from?.is_bot === false) await sendMenu(owner);
+    return;
+  }
+  if (/^\/(allow|revoke|k)(?:\s|$)/.test(input.text ?? '')) {
+    const text = await agentReply(db, input);
+    if (text) await api.sendMessage({
+      chat_id: input.chat.id, text, protect_content: input.from?.is_bot === true, link_preview_options: { is_disabled: true },
+    });
+    return;
+  }
   if (!/^\/start(?:@karman_notes_bot)?(?:\s|$)/i.test(input.text ?? '')) return;
   const copy = /^ru(?:-|$)/i.test(input.from?.language_code ?? '') ? ru : en;
   await api.sendMessage({
     chat_id: input.chat.id,
     text: copy.text,
-    reply_markup: { inline_keyboard: [[{ text: copy.open, url: 'https://t.me/karman_notes_bot?startapp' }]] },
+    reply_markup: { inline_keyboard: [
+      [{ text: copy.open, url: 'https://t.me/karman_notes_bot?startapp' }],
+      ...(input.chat.type === 'private' && input.from?.is_bot === false ? [[connectButton(copy === ru)]] : []),
+    ] },
   });
 }

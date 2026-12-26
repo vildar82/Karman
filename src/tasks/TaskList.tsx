@@ -26,13 +26,14 @@ export function TaskList({ filters, tasks, text, choose, empty, picker = false }
 }) {
   const { filter, setFilter, query, setQuery, project, setProject } = filters;
   const projects = new Map(tasks.map(task => [projectKey(task.project), task.project.trim()]));
-  const selected = project !== null && projects.has(project) ? project : null;
+  const selected = project === null ? null : projectKey(project);
+  if (selected !== null && !projects.has(selected)) projects.set(selected, project!);
   const term = projectKey(query);
   const matched = tasks.filter(task => (selected === null || projectKey(task.project) === selected) &&
     [task.title, task.project, '#' + task.number].some(field => projectKey(field).includes(term)));
   const groups = sections.map(section => ({ section, items: matched.filter(t => t.status === section) }));
   const visible = groups.filter(group => (filter === 'all' || filter === group.section) && group.items.length);
-  if (!tasks.length) return <p className="tasks-empty">{empty}</p>;
+  if (!tasks.length && !query && project === null && filter === 'all') return <p className="tasks-empty">{empty}</p>;
 
   return <>
     <input type="search" className="task-input" placeholder={text.search} aria-label={text.search}
@@ -49,7 +50,7 @@ export function TaskList({ filters, tasks, text, choose, empty, picker = false }
       </button>
       {[...projects.keys()].sort((a, b) => a.localeCompare(b)).map(key =>
         <button key={key} className="task-tag project" style={projectStyle(key)}
-          aria-pressed={selected === key} onClick={() => setProject(key)}>
+          aria-pressed={selected === key} onClick={() => setProject(projects.get(key)!)}>
           {projects.get(key) || text.noProject}
         </button>)}
     </div>

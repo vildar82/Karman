@@ -2,10 +2,15 @@
 declare module 'sdk' {
   export const db: import('./lib/note.js').Database;
   export const api: {
+    getChat(params: { chat_id: number }): Promise<{ id: number; username?: string }>;
+    answerCallbackQuery(params: { callback_query_id: string; text: string }): Promise<unknown>;
+    editMessageText(params: { chat_id: number; message_id: number; text: string }): Promise<unknown>;
     sendMessage(params: {
       chat_id: number;
       text: string;
-      reply_markup: { inline_keyboard: { text: string; url: string }[][] };
+      link_preview_options?: { is_disabled: boolean };
+      protect_content?: boolean;
+      reply_markup?: { inline_keyboard: ({ text: string; url: string } | { text: string; copy_text: { text: string } } | { text: string; callback_data: string })[][] };
     }): Promise<unknown>;
   };
   export class EndpointError extends Error {}
