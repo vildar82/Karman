@@ -1,0 +1,4 @@
+interface:
+  display_name: "Карман"
+  short_description: "Работа с заметками и задачами через личного бота"
+  default_prompt: "Используй $karman-personal для проверки подключения к Карману."
