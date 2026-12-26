@@ -1,0 +1,165 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { note } from './backend/lib/note.js';
+import type { Request } from './backend/lib/note.js';
+import { tasks } from './backend/lib/tasks.js';
+import type { Board, TaskRequest } from './backend/lib/taskModel.js';
+import { database } from './testDatabase.js';
+
+// The optional public smoke test fetches static assets only. Every call uses the in-memory fixture.
+const home = process.env.KARMAN_PUBLIC_ASSETS === '1' ? 'https://app9116516595.tgcloud.ai/' : '/';
+
+async function setup(page: Page) {
+  const db = database();
+  const content = '{"version":1,"elements":[]}';
+  for (let revision = 0; revision < 6; revision++) {
+    await note(db, 1, { action: 'save', id: 'drawing', revision, content });
+  }
+  await note(db, 1, { action: 'put', revision: 0, id: 'drawing', title: 'Смета', content });
+  await note(db, 2, { action: 'put', revision: 0, id: 'other', title: 'Чужая запись', content });
+  const remote = { dropResponse: false, writes: 0, owner: 1 };
+  await page.exposeFunction('invoke', async (name: string, input: TaskRequest | Request) => {
+    if (name === 'note') return note(db, remote.owner, input as Request);
+    if (name !== 'tasks') throw Error('Unknown endpoint');
+    const result = await tasks(db, remote.owner, input as TaskRequest);
+    if (input.action !== 'board' && input.action !== 'read') {
+      remote.writes++;
+      if (remote.dropResponse) { remote.dropResponse = false; throw Error('Response lost'); }
+    }
+    return result;
+  });
+  await page.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.hostname === 'telegram.org' && url.pathname === '/js/telegram-web-app.js') {
+      return route.fulfill({ contentType: 'application/javascript', body: `
+        window.Telegram = { WebApp: {
+          ready() {}, expand() {}, colorScheme: 'dark',
+          initDataUnsafe: { user: { language_code: 'ru', id: 2 } },
+          enableClosingConfirmation() { window.guarded = true; },
+          disableClosingConfirmation() { window.guarded = false; },
+          onEvent(event, callback) { window.light = () => { this.colorScheme = 'light'; callback(); }; },
+          Serverless: { call(name, input, done) {
+            window.invoke(name, input).then(value => done(null, value), () => done(Error('No response')));
+          } },
+        }};
+      ` });
+    }
+    if (request.method() !== 'GET' || url.pathname.startsWith('/api/')) return route.abort();
+    return route.continue();
+  });
+  await page.goto(home);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Задачи' });
+  const title = page.getByLabel('Название задачи');
+  const board = () => tasks(db, remote.owner, { action: 'board' }) as Promise<Board>;
+  return { db, remote, button, dialog, title, board };
+}
+
+test('links the first drawing and a second note on a narrow phone, retries once and navigates both ways',
+  async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { db, remote, button, dialog, title, board } = await setup(page);
+    const before = await note(db, 1, { action: 'load' });
+    await button('Первый рисунок').click();
+    await button('Задачи').click();
+    await button('Создать задачу').click();
+    await title.fill('Отменить');
+    await button('Отмена').click();
+    await button('Отменить правки').click();
+    expect(remote.writes).toBe(0);
+    await button('Создать задачу').click();
+    await title.fill('Согласовать фонари');
+    await expect.poll(() => page.evaluate('window.guarded')).toBe(true);
+    remote.dropResponse = true;
+    await button('Создать').click();
+    await expect(dialog.getByRole('alert')).toContainText('Нет ответа');
+    await expect(title).toHaveValue('Согласовать фонари');
+    await button('Повторить').click();
+    await expect(dialog.getByRole('heading', { name: '#1' })).toBeVisible();
+    await expect.poll(() => page.evaluate('window.guarded')).toBe(false);
+    expect((await board()).tasks).toHaveLength(1);
+    expect(remote.writes).toBe(2);
+    await page.getByLabel('Раздел').selectOption('doing');
+    await page.getByLabel('Проект').fill('Двор');
+    await expect(button('Привязать заметку')).toBeDisabled();
+    await button('Сохранить').click();
+    await button('Привязать заметку').click();
+    await expect(dialog.getByText('Чужая запись')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Смета' }).click();
+    await expect(dialog.locator('.task-link')).toHaveCount(2);
+    await expect(dialog.locator('.current-section')).toHaveText('В работе');
+    await expect(dialog).toHaveCSS('color', 'rgb(245, 245, 245)');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/mobile-linked-task.png' });
+    await dialog.getByRole('button', { name: 'Смета', exact: true }).click();
+    await expect(page.getByLabel('Название', { exact: true })).toHaveValue('Смета');
+    await expect(button('Задачи · 1')).toBeVisible();
+    await button('К заметкам').click();
+    await button('Задачи').click();
+    await button('+ Задача').click();
+    await title.fill('Проверить кабели');
+    await button('Создать').click();
+    await expect(dialog.getByRole('heading', { name: '#2' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await button('Первый рисунок').click();
+    await button('Задачи · 1').click();
+    await button('Привязать задачу').click();
+    await dialog.getByText('Проверить кабели').click();
+    await expect(dialog.locator('.task-row')).toHaveCount(2);
+    await expect(dialog.locator('.task-row').filter({ hasText: 'Согласовать фонари' })).toContainText('В работе');
+    await page.screenshot({ path: 'test-results/mobile-tasks.png' });
+    await page.evaluate('window.light()');
+    await expect(dialog).toHaveCSS('color', 'rgb(43, 45, 66)');
+    await page.setViewportSize({ width: 320, height: 568 });
+    expect(await dialog.locator('.task-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/narrow-tasks.png' });
+    await dialog.getByText('Согласовать фонари').click();
+    await button('Отвязать · Смета').click();
+    await expect(dialog.locator('.task-link')).toHaveCount(1);
+    await page.reload();
+    await expect(button('Смета')).toBeVisible();
+    await button('Первый рисунок').click();
+    await expect(button('Задачи · 2')).toBeVisible();
+    expect(await note(db, 1, { action: 'load' })).toEqual(before);
+    await button('К заметкам').click();
+    await button('Удалить · Первый рисунок').click();
+    await button('Удалить').click();
+    await expect(button('Первый рисунок')).toHaveCount(0);
+    await page.reload();
+    await button('Задачи').click();
+    await expect(dialog.locator('.task-row')).toHaveCount(2);
+    expect((await board()).tasks.every(task => task.links.length === 0)).toBe(true);
+    remote.owner = 2;
+    await page.reload();
+    await expect(button('Чужая запись')).toBeVisible();
+    await button('Задачи').click();
+    await expect(dialog.getByText(/Добавьте задачу/)).toBeVisible();
+    await expect(dialog.locator('.task-row')).toHaveCount(0);
+  });
+
+test('prevents a task from attaching to an unsaved sketch, rejects stale changes and leaves the draft visible',
+  async ({ page }) => {
+    const { db, button, dialog, title, board } = await setup(page);
+    await button('Первый рисунок').click();
+    await page.getByLabel('Название', { exact: true }).fill('Двор');
+    await expect(button('Задачи')).toBeDisabled();
+    await expect(page.locator('.editor-header [role=status]')).toHaveText('Сохранено');
+    await button('Задачи').click();
+    await button('Создать задачу').click();
+    await title.fill('Схема');
+    await button('Создать').click();
+    await expect(dialog.getByRole('heading', { name: '#1' })).toBeVisible();
+    const [first] = (await board()).tasks;
+    expect(first.links[0].key).toBe('first:drawing');
+    await title.fill('Изменение');
+    await tasks(db, 1, { action: 'delete', id: first.id, revision: 1, operation: crypto.randomUUID() });
+    await button('Сохранить').click();
+    await expect(dialog.getByRole('alert')).toContainText('Задача больше недоступна');
+    await expect(title).toHaveValue('Изменение');
+    expect((await board()).tasks).toHaveLength(0);
+    await button('Создать копию во «Входящих»').click();
+    await button('Создать копию во «Входящих»').click();
+    await expect(dialog.getByRole('heading', { name: '#2' })).toBeVisible();
+    expect((await board()).tasks).toMatchObject([{ title: 'Изменение', links: [] }]);
+  });

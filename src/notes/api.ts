@@ -1,3 +1,4 @@
+import { removeBrowserLinks } from '../tasks/browser';
 import { matches } from '../../trial/backend/lib/search';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 
@@ -53,6 +54,7 @@ export function createBrowserNotesApi(storage: Storage): NotesApi {
       if (index < 0) return false;
       notes.splice(index, 1);
       write(notes);
+      removeBrowserLinks(storage, id);
       return true;
     },
     save: (id, document, title, expectedRevision) => {

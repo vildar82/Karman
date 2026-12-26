@@ -6,6 +6,10 @@ import { NotesList } from '../src/App';
 import { getLanguage, messages } from '../src/i18n';
 import '../src/styles.css';
 import './telegram.css';
+import { Tasks } from '../src/tasks/Tasks';
+import { taskLabels } from '../src/tasks/labels';
+import { useCanvasTasks } from '../src/tasks/canvas';
+import type { Board, Card, Result, TaskApi, TaskRequest } from './backend/lib/taskModel';
 import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
 import type { Note, Status } from './saves';
@@ -21,7 +25,9 @@ type WebApp = {
   expand(): void;
   disableVerticalSwipes?(): void;
   initDataUnsafe?: { user?: { language_code?: string } };
-  Serverless?: { call(name: string, input: Request, done: (error: unknown, result: unknown) => void): void };
+  Serverless?: {
+    call(name: string, input: Request | TaskRequest, done: (error: unknown, result: unknown) => void): void;
+  };
 };
 const app = (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram?.WebApp;
 const language = getLanguage(navigator.language, app?.initDataUnsafe?.user?.language_code);
@@ -42,11 +48,11 @@ const labels = language === 'ru' ? {
   title: 'Title', copyTitle: 'Copy',
 };
 
-function call(input: Request): Promise<unknown> {
+function call(input: Request | TaskRequest, endpoint = 'note'): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (!app?.Serverless) return reject(Error('SDK unavailable'));
     const timeout = setTimeout(() => reject(Error('Timeout')), 15000);
-    app.Serverless.call('note', input, (error, result) => {
+    app.Serverless.call(endpoint, input, (error, result) => {
       clearTimeout(timeout);
       if (error) reject(error);
       else resolve(result);
@@ -54,17 +60,41 @@ function call(input: Request): Promise<unknown> {
   });
 }
 
+const taskApi: TaskApi = {
+  async board() {
+    const result = await call({ action: 'board' }, 'tasks') as Board;
+    if (!Array.isArray(result?.tasks) || !Array.isArray(result.notes)) throw Error('Invalid task board');
+    return result;
+  },
+  read: id => call({ action: 'read', id }, 'tasks') as Promise<Card | null>,
+  async change(input) {
+    const result = await call(input, 'tasks') as Result;
+    if (typeof result?.ok !== 'boolean' || (result.ok && input.action !== 'delete' && result.card?.id !== input.id)) {
+      throw Error('Invalid task acknowledgement');
+    }
+    return result;
+  },
+};
+
+function protectDraft(active: boolean) {
+  if (active) app?.enableClosingConfirmation?.();
+  else app?.disableClosingConfirmation?.();
+}
+
 function signature(elements: readonly ExcalidrawElement[]) {
   return elements.map(e => e.id + ':' + e.versionNonce).join(',');
 }
 
-function Editor({ note, theme, back, reload }: {
+function Editor({ note, theme, back, reload, openLinked, anchor }: {
+  openLinked: (key: string, element?: string) => Promise<boolean>; anchor?: string;
   note: Note; theme: Theme; back: () => void; reload: (current: Note) => void;
 }) {
   const [title, setTitle] = useState(note.title);
   const [status, setStatus] = useState<Status>(note.revision ? 'saved' : 'saving');
   const [saves] = useState(() => createSaves(note, call, setStatus));
   const [elements] = useState<readonly ExcalidrawElement[]>(() => JSON.parse(note.content).elements);
+  const links = useCanvasTasks(elements, anchor);
+  const current = saves.target();
   const previous = useRef(signature(elements));
   const interacted = useRef(false);
 
@@ -98,6 +128,11 @@ function Editor({ note, theme, back, reload }: {
       <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>
       <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
         onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />
+      <Tasks api={taskApi} language={language} disabled={status !== 'saved'}
+        openNote={openLinked} protect={protectDraft} current={{
+          key: (current.legacy ? 'first:' : 'note:') + current.id, title, revision: current.revision,
+          selection: links.selection, focus: links.focus,
+        }} />
       <span role="status">{labels[status]}</span>
       {status === 'failed' && <button onClick={saves.retry}>{text.retry}</button>}
       {status === 'conflict' && <>
@@ -105,9 +140,11 @@ function Editor({ note, theme, back, reload }: {
         <button onClick={() => { if (window.confirm(labels.discard)) reload(saves.target()); }}>{labels.reload}</button>
       </>}
     </header>
+    {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
+      <button aria-label={taskLabels[language].close} onClick={links.dismiss}>×</button></p>}
     <main className="canvas" onPointerDownCapture={() => { interacted.current = true; }}
       onKeyDownCapture={() => { interacted.current = true; }} onPasteCapture={() => { interacted.current = true; }}>
-      <Excalidraw theme={theme} langCode={language === 'ru' ? 'ru-RU' : 'en'}
+      <Excalidraw excalidrawAPI={links.setApi} theme={theme} langCode={language === 'ru' ? 'ru-RU' : 'en'}
         initialData={{ elements, scrollToContent: true }} onChange={change}
         UIOptions={{ tools: { image: false } }} />
     </main>
@@ -118,6 +155,7 @@ function Karman() {
   const [theme, setTheme] = useState<Theme>(app?.colorScheme ?? 'light');
   const [entries, setEntries] = useState<Entry[]>();
   const [note, setNote] = useState<Note>();
+  const [anchor, setAnchor] = useState<string>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -134,6 +172,7 @@ function Karman() {
     setDeleteError(false);
     setBusy(false);
     setEntries(undefined);
+    setAnchor(undefined);
     setNote(undefined);
     setError(false);
     try {
@@ -193,7 +232,7 @@ function Karman() {
     finally { setBusy(false); }
   }
 
-  async function open(entry: Entry) {
+  async function open(entry: Pick<Entry, 'id' | 'legacy'>, element?: string) {
     setError(false);
     setBusy(true);
     try {
@@ -201,15 +240,23 @@ function Karman() {
       const row = await call({ action: legacy ? 'load' : 'open', id: entry.id }) as Note;
       const doc = JSON.parse(row.content);
       if (row.id !== entry.id || doc.version !== 1 || !Array.isArray(doc.elements)) throw Error('Invalid note');
+      setAnchor(element);
       setNote({ ...row, legacy, title: row.title ?? labels.first });
-    } catch { setError(true); }
+      return true;
+    } catch { setError(true); return false; }
     finally { setBusy(false); }
+  }
+
+  function openLinked(key: string, element?: string) {
+    const [kind, id] = key.split(':');
+    return open({ id, legacy: Number(kind === 'first') }, element);
   }
 
   if (note) return <>
     {error && <p role="alert">{labels.load}</p>}
     <fieldset className="workspace" disabled={busy} inert={busy}>
-      <Editor key={note.id + ':' + note.revision} note={note} theme={theme} back={list}
+      <Editor key={Number(note.legacy) + ':' + note.id + ':' + note.revision} note={note} theme={theme}
+        back={list} openLinked={openLinked} anchor={anchor}
         reload={current => open({ ...current, legacy: Number(current.legacy) })} />
     </fieldset>
   </>;
@@ -221,10 +268,13 @@ function Karman() {
   }));
   const find = (id: string) => notes.find(n => n.id === id)!.entry;
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
+    taskButton={<Tasks api={taskApi} language={language} disabled={busy}
+      openNote={openLinked} protect={protectDraft} />}
     error={deleteError ? text.deleteError : error ? labels.load : undefined}
     query={query} search={search} remove={id => remove(find(id))} open={id => open(find(id))}
     createNote={() => {
       setError(false);
+      setAnchor(undefined);
       setNote({ id: crypto.randomUUID(), revision: 0, legacy: false,
         title: text.untitledNote + ' ' + (entries.length + 1), content: '{"version":1,"elements":[]}' });
     }} />;

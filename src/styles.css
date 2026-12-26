@@ -108,6 +108,7 @@ button {
 
 .editor-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   padding: 12px;
@@ -180,7 +181,11 @@ h2 {
   min-width: 0;
 }
 
-.editor-header input { flex: 1; }
+.editor-header input { flex: 1; min-width: 96px; }
+@media (max-width: 600px) {
+  .editor-header { gap: 7px; padding: 8px; }
+  .editor-header button, .editor-header input { padding: 9px; font-size: 14px; }
+}
 .search { width: 100%; margin: 20px 0 0; }
 .search::placeholder { color: inherit; opacity: .7; }
 .no-results { margin-top: 24px; text-align: center; }

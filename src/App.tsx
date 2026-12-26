@@ -1,18 +1,26 @@
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
 import { formatNoteCount, messages } from './i18n';
 import type { Language } from './i18n';
+import { Tasks } from './tasks/Tasks';
+import { useCanvasTasks } from './tasks/canvas';
+import { browserTasks } from './tasks/browser';
+import { taskLabels } from './tasks/labels';
+import type { TaskApi } from '../trial/backend/lib/taskModel';
 import { createBrowserNotesApi } from './notes/api';
 import type { Note, NotesApi } from './notes/api';
 
-function NoteEditor({ note, language, api, onBack }: {
-  note: Note; language: Language; api: NotesApi; onBack: () => void;
+function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
+  note: Note; language: Language; api: NotesApi; onBack: () => void; tasks: TaskApi;
+  openNote: (key: string, element?: string) => Promise<boolean>; anchor?: string;
 }) {
   const text = messages[language];
   const [title, setTitle] = useState(note.title);
+  const links = useCanvasTasks(note.document.elements, anchor);
   const currentTitle = useRef(note.title);
   const saved = useRef(note);
   const lastSaved = useRef(JSON.stringify(note.document.elements));
@@ -45,11 +53,16 @@ function NoteEditor({ note, language, api, onBack }: {
             setTitle(event.target.value);
             save(currentElements.current);
           }} />
+        <Tasks api={tasks} language={language} disabled={error} openNote={openNote}
+          current={{ key: 'note:' + note.id, title, get revision() { return saved.current.revision; },
+            selection: links.selection, focus: links.focus }} />
         {error && <><span role="alert">{text.storageError}</span>
           <button type="button" onClick={() => save(currentElements.current)}>{text.retry}</button></>}
       </header>
+      {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
+        <button aria-label={taskLabels[language].close} onClick={links.dismiss}>×</button></p>}
       <div className="canvas">
-        <Excalidraw initialData={{ elements: note.document.elements }}
+        <Excalidraw excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
           langCode={language === 'ru' ? 'ru-RU' : 'en'}
           UIOptions={{ tools: { image: false } }} onChange={save} />
       </div>
@@ -60,6 +73,8 @@ function NoteEditor({ note, language, api, onBack }: {
 export function App({ language }: { language: Language }) {
   const text = messages[language];
   const [notesApi] = useState(() => createBrowserNotesApi(localStorage));
+  const [tasks] = useState(() => browserTasks(localStorage, notesApi));
+  const [anchor, setAnchor] = useState<string>();
   const [notes, setNotes] = useState(() => notesApi.list());
   const [deleteError, setDeleteError] = useState(false);
   const [query, setQuery] = useState('');
@@ -74,8 +89,17 @@ export function App({ language }: { language: Language }) {
   const [openNote, setOpenNote] = useState<Note>();
   const [error, setError] = useState(false);
 
+  async function openLinked(key: string, element?: string) {
+    const item = key.startsWith('note:') && notesApi.get(key.slice(5));
+    if (!item) return false;
+    setAnchor(element);
+    setOpenNote(item);
+    return true;
+  }
+
   function createNote() {
     try {
+      setAnchor(undefined);
       setOpenNote(notesApi.create(text.untitledNote));
       setError(false);
     } catch {
@@ -84,7 +108,9 @@ export function App({ language }: { language: Language }) {
   }
 
   if (openNote) {
-    return <NoteEditor key={openNote.id} note={openNote} language={language} api={notesApi} onBack={() => {
+    return <NoteEditor key={openNote.id} note={openNote} language={language} api={notesApi}
+      anchor={anchor} tasks={tasks} openNote={openLinked} onBack={() => {
+      setAnchor(undefined);
       setQuery('');
       setDeleteError(false);
       setNotes(notesApi.list());
@@ -94,11 +120,15 @@ export function App({ language }: { language: Language }) {
 
   return <NotesList language={language} notes={notes} createNote={createNote} remove={remove}
     query={query} search={value => { setQuery(value); setNotes(notesApi.list(value)); setDeleteError(false); }}
-    open={id => setOpenNote(notesApi.get(id))}
+    taskButton={<Tasks api={tasks} language={language} openNote={openLinked} />}
+    open={id => { setAnchor(undefined); setOpenNote(notesApi.get(id)); }}
     error={deleteError ? text.deleteError : error ? text.storageError : ''} />;
 }
 
-export function NotesList({ language, notes, createNote, open, error, busy, remove, query, search, searching }: {
+export function NotesList({
+  language, notes, createNote, open, error, busy, remove, query, search, searching, taskButton,
+}: {
+  taskButton: ReactNode;
   query: string;
   searching?: boolean;
   search: (value: string) => void;
@@ -118,6 +148,7 @@ export function NotesList({ language, notes, createNote, open, error, busy, remo
         <div className="brand">
           <img src={brandIcon} alt="" width="36" height="36" />
           <span>{text.appName}</span>
+          {taskButton}
         </div>
       </header>
       <main className="notes">
