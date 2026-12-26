@@ -4,16 +4,27 @@ import { sections } from '../../trial/backend/lib/taskModel';
 import type { Section, Summary } from '../../trial/backend/lib/taskModel';
 import type { TaskLabels } from './labels';
 
-export function TaskList({ tasks, text, choose, empty, picker = false }: {
+export function useTaskFilters() {
+  const [filter, setFilter] = useState<Section | 'all'>('all');
+  const [query, setQuery] = useState('');
+  const [project, setProject] = useState<string | null>(null);
+  function clear() {
+    setFilter('all');
+    setQuery('');
+    setProject(null);
+  }
+  return { filter, setFilter, query, setQuery, project, setProject, clear };
+}
+
+export function TaskList({ filters, tasks, text, choose, empty, picker = false }: {
+  filters: ReturnType<typeof useTaskFilters>;
   tasks: Summary[];
   text: TaskLabels;
   choose: (task: Summary) => void;
   empty: string;
   picker?: boolean;
 }) {
-  const [filter, setFilter] = useState<Section | 'all'>('all');
-  const [query, setQuery] = useState('');
-  const [project, setProject] = useState<string | null>(null);
+  const { filter, setFilter, query, setQuery, project, setProject } = filters;
   const projects = new Map(tasks.map(task => [projectKey(task.project), task.project.trim()]));
   const selected = project !== null && projects.has(project) ? project : null;
   const term = projectKey(query);

@@ -71,6 +71,12 @@ test('links the first drawing and a second note on a narrow phone, retries once 
     await button('Создать задачу').click();
     await title.fill('Согласовать фонари');
     await expect.poll(() => page.evaluate('window.guarded')).toBe(true);
+    await page.getByLabel('Описание · Markdown').fill('## План\n\n- [x] Подготовить **схему**');
+    await button('Просмотр').click();
+    await expect(dialog.locator('.task-markdown strong')).toHaveText('схему');
+    await expect.poll(() => page.evaluate('window.guarded')).toBe(true);
+    expect(remote.writes).toBe(0);
+    await button('Изменить').click();
     remote.dropResponse = true;
     await button('Создать').click();
     await expect(dialog.getByRole('alert')).toContainText('Нет ответа');
@@ -80,6 +86,7 @@ test('links the first drawing and a second note on a narrow phone, retries once 
     await expect.poll(() => page.evaluate('window.guarded')).toBe(false);
     expect((await board()).tasks).toHaveLength(1);
     expect(remote.writes).toBe(2);
+    await button('Изменить').click();
     await page.getByLabel('Раздел').selectOption('doing');
     await page.getByLabel('Проект').fill('Двор');
     await expect(button('Привязать заметку')).toBeDisabled();
@@ -152,6 +159,7 @@ test('prevents a task from attaching to an unsaved sketch, rejects stale changes
     await expect(dialog.getByRole('heading', { name: '#1' })).toBeVisible();
     const [first] = (await board()).tasks;
     expect(first.links[0].key).toBe('first:drawing');
+    await button('Изменить').click();
     await title.fill('Изменение');
     await tasks(db, 1, { action: 'delete', id: first.id, revision: 1, operation: crypto.randomUUID() });
     await button('Сохранить').click();
@@ -191,4 +199,30 @@ test('restores a first drawing and a card in both themes on a narrow phone', asy
   await button('Закрыть').click();
   await expect(button('Первый рисунок')).toBeVisible();
   expect((await board()).tasks[0].links[0].key).toBe('first:drawing');
+});
+
+test('reads and edits a full-screen task without writes across theme and viewport changes', async ({ page }) => {
+  const { db, remote, button, dialog } = await setup(page);
+  const description = [
+    '## Вечерний обход', 'Проверить **освещение дорожек** и отметить тёмные участки на [плане](https://example.org).',
+    '', '- [x] Сверить расположение опор', '- [ ] Согласовать высоту фонарей', '',
+    '| Участок | Светильники |', '| --- | --- |', '| Вход | 2 шт. |', '| Аллея | 6 шт. |',
+  ].join('\n');
+  await tasks(db, 1, { action: 'create', id: crypto.randomUUID(), title: 'Согласовать освещение двора',
+    project: 'Северный сад', description, milestones: ['implemented'], source: { key: 'note:drawing', revision: 1 } });
+  await button('Задачи').click();
+  await dialog.locator('.task-row').click();
+  for (const [width, height] of [[360, 740], [1440, 960]]) {
+    await page.setViewportSize({ width, height });
+    if (width > 400) await page.evaluate('window.light()');
+    await expect(dialog).toHaveCSS('height', height + 'px');
+    await expect(dialog).toHaveCSS('width', width + 'px');
+    await expect(dialog.locator('.task-markdown table')).toBeVisible();
+    await page.screenshot({ path: 'test-results/task-' + width + '-read.png' });
+    await button('Изменить').click();
+    await expect(dialog.getByLabel('Описание · Markdown')).toHaveValue(description);
+    await page.screenshot({ path: 'test-results/task-' + width + '-edit.png' });
+    await button('Просмотр').click();
+  }
+  expect(remote.writes).toBe(0);
 });
