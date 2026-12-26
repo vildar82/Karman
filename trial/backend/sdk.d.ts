@@ -5,7 +5,8 @@ declare module 'sdk' {
 }
 
 declare module 'sdk/db' {
-  export function table(name: string, columns: Record<string, unknown>): unknown;
+  export function table<T extends Record<string, unknown>>(name: string, columns: T, keys?: (t: T) => unknown): unknown;
+  export function primaryKey(options: { columns: unknown[] }): unknown;
   export function integer(name: string): { primaryKey(): unknown; notNull(): unknown };
   export function text(name: string): { notNull(): unknown };
 }
