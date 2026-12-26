@@ -195,3 +195,29 @@ h2 {
 .note-list .remove { color: var(--tg-theme-destructive-text-color, #bb3035); }
 [data-theme="dark"] .remove { color: var(--tg-theme-destructive-text-color, #ff8989); }
 .question { width: 100%; overflow-wrap: anywhere; padding: 8px 0; }
+
+.brand { flex-wrap: wrap; }
+.brand .trash-launch { margin-left: 0; padding: 10px; }
+@media (max-width: 479px) {
+  .trash-launch span { display: none; }
+}
+.brand .tasks-dialog { font: 400 16px/1.45 system-ui, sans-serif; letter-spacing: normal; overflow-wrap: anywhere; }
+.trash-body p, .trash-body small { color: var(--subtle); }
+.trash-body ul { list-style: none; padding: 0; }
+.trash-body li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+}
+.trash-body li div { flex: 1 1 220px; min-width: 0; }
+.trash-body strong { display: block; margin: 3px 0; }
+.trash-body button { background: var(--tint); min-height: 44px; }
+@media (max-width: 420px) {
+  .trash-body button { width: 100%; }
+  .brand { gap: 6px; font-size: 17px; }
+  .brand .task-launch { padding-inline: 10px; }
+}

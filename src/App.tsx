@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
@@ -6,6 +6,7 @@ import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
 import { formatNoteCount, messages } from './i18n';
 import type { Language } from './i18n';
+import { Trash } from './Trash';
 import { Tasks } from './tasks/Tasks';
 import { useCanvasTasks } from './tasks/canvas';
 import { browserTasks } from './tasks/browser';
@@ -89,6 +90,17 @@ export function App({ language }: { language: Language }) {
   const [openNote, setOpenNote] = useState<Note>();
   const [error, setError] = useState(false);
 
+  useEffect(() => {
+    const clean = () => { void notesApi.trash().catch(() => setError(true)); };
+    clean();
+    const timer = setInterval(clean, 15 * 60_000);
+    window.addEventListener('focus', clean);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', clean);
+    };
+  }, [notesApi]);
+
   async function openLinked(key: string, element?: string) {
     const item = key.startsWith('note:') && notesApi.get(key.slice(5));
     if (!item) return false;
@@ -120,7 +132,12 @@ export function App({ language }: { language: Language }) {
 
   return <NotesList language={language} notes={notes} createNote={createNote} remove={remove}
     query={query} search={value => { setQuery(value); setNotes(notesApi.list(value)); setDeleteError(false); }}
-    taskButton={<Tasks api={tasks} language={language} openNote={openLinked} />}
+    taskButton={<>
+      <Tasks api={tasks} language={language} openNote={openLinked} />
+      <Trash language={language} tasks={tasks} list={notesApi.trash}
+        restoreNote={async item => notesApi.restore(item.id, item.revision)}
+        refresh={() => setNotes(notesApi.list(query))} />
+    </>}
     open={id => { setAnchor(undefined); setOpenNote(notesApi.get(id)); }}
     error={deleteError ? text.deleteError : error ? text.storageError : ''} />;
 }

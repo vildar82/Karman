@@ -19,7 +19,7 @@ async function read(db: Database, owner: number, id: string): Promise<StoredCard
     { ':owner': owner, ':id': id }) as FullRow | null;
   if (!row) return;
   const { details, links, deleted, ...summary } = row;
-  return { ...summary, ...JSON.parse(details), deleted: !!deleted, links: JSON.parse(links) };
+  return { ...summary, ...JSON.parse(details), deleted, links: JSON.parse(links) };
 }
 
 async function change(db: Database, owner: number, input: Mutation): Promise<Result> {
@@ -49,7 +49,7 @@ async function change(db: Database, owner: number, input: Mutation): Promise<Res
     condition = `EXISTS (SELECT 1 FROM ${table} WHERE ${where})`;
     Object.assign(params, noteParams);
   }
-  const entering = status === 'doing' && old?.status !== 'doing';
+  const entering = status === 'doing' && (old?.status !== 'doing' || !!old.deleted);
   if (entering) {
     condition += ` AND (SELECT COUNT(*) FROM task_cards
       WHERE owner = :owner AND status = 'doing' AND deleted = 0) < 2`;
@@ -64,8 +64,8 @@ async function change(db: Database, owner: number, input: Mutation): Promise<Res
     : await db.run(`UPDATE task_cards SET title = :title, project = :project, status = :status,
         details = :details, links = :links, revision = :revision, operation = :operation,
         updated = :updated, deleted = :deleted
-        WHERE owner = :owner AND id = :id AND revision = :expected AND deleted = 0 AND ${condition}`,
-      { ...params, ':expected': input.revision });
+        WHERE owner = :owner AND id = :id AND revision = :expected AND deleted = :previous AND ${condition}`,
+      { ...params, ':expected': input.revision, ':previous': Number(old?.deleted ?? 0) });
   if (result.rowsAffected === 1 && input.action !== 'create') return { ok: true, card: publicCard(next) };
   const latest = await read(db, owner, id);
   if (result.rowsAffected === 1 && latest && !latest.deleted) return { ok: true, card: publicCard(latest) };
@@ -91,17 +91,4 @@ export async function tasks(db: Database, owner: number, input: TaskRequest): Pr
   const result = await change(db, owner, input);
   if (!result.ok || !result.card?.links.length) return result;
   return { ...result, card: visible(result.card, await noteRefs(db, owner)) };
-}
-
-// The note tombstone hides links immediately. One write removes them even under concurrent edits.
-export async function unlinkDeletedNote(db: Database, owner: number, key: string) {
-  await db.run(
-    `UPDATE task_cards SET links = (
-       SELECT json_group_array(json(value)) FROM json_each(task_cards.links)
-       WHERE json_extract(value, '$.key') <> :key
-     ), revision = revision + 1, operation = '', updated = :now
-     WHERE owner = :owner AND deleted = 0 AND EXISTS (
-       SELECT 1 FROM json_each(task_cards.links) WHERE json_extract(value, '$.key') = :key
-     )`,
-    { ':owner': owner, ':key': key, ':now': Date.now() });
 }

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { purgeExpiredOwners } from '../../trial/backend/lib/maintenance';
 import { note } from '../../trial/backend/lib/note';
 import type { Database } from '../../trial/backend/lib/note';
 import { tasks } from '../../trial/backend/lib/tasks';
-import { newFields } from '../../trial/backend/lib/taskModel';
+import { newFields, retention, type TrashItem } from '../../trial/backend/lib/taskModel';
 import type { Board, Card, Fields, Mutation, Result, Source, TaskApi } from '../../trial/backend/lib/taskModel';
 import { database } from '../../trial/testDatabase';
 import { createBrowserNotesApi } from '../notes/api';
@@ -39,6 +40,9 @@ function browser() {
   notes.create('First');
   notes.create('Second');
   return {
+    storage,
+    trash: notes.trash,
+    restore: (source: Source) => notes.restore(source.key.slice(5), source.revision + 1),
     api: browserTasks(storage, notes),
     reopen: () => browserTasks(storage, createBrowserNotesApi(storage)),
     remove: (source: Source) => notes.remove(source.key.slice(5), source.revision),
@@ -49,6 +53,12 @@ async function sqlite() {
   const db = database(true);
   await note(db, 7, { action: 'put', id: 'sketch', title: 'Second', revision: 0, content });
   return {
+    db,
+    trash: () => note(db, 7, { action: 'trash' }) as Promise<TrashItem[]>,
+    restore: (source: Source) => note(db, 7, {
+      action: 'restore', id: source.key.split(':')[1], revision: source.revision + 1,
+      legacy: source.key.startsWith('first:'),
+    }),
     api: client(db, 7), reopen: () => client(db, 7),
     remove: (source: Source) => note(db, 7, {
       action: 'delete', id: source.key.split(':')[1], revision: source.revision,
@@ -107,6 +117,91 @@ for (const factory of [browser, sqlite]) {
       expect(changes.filter(r => !r.ok)).toEqual([{ ok: false, error: 'conflict' }]);
       const blocked = cards[results.findIndex(r => !r.ok)];
       expect((await save(api, edit(blocked, { status: 'doing' }))).status).toBe('doing');
+    });
+
+    for (const noteFirst of [true, false]) for (const restoreNoteFirst of [true, false]) {
+      it(`keeps links across trash, note first on delete=${noteFirst}, restore=${restoreNoteFirst}`, async () => {
+        const { api, remove, restore, trash, reopen } = await factory();
+        const [a, b] = (await api.board()).notes;
+        const card = await save(api, create('Linked', a));
+        const pair = await save(api, { action: 'attach', source: b, id: card.id, revision: 1, operation: uuid() });
+        await save(api, { action: 'detach', key: b.key, linkRevision: pair.links[1].revision,
+          revision: 2, id: card.id, operation: uuid() });
+        if (noteFirst) {
+          await remove(a);
+          const hidden = (await api.read(card.id))!;
+          expect(hidden.links).toEqual([]);
+          await save(api, edit(hidden, { description: 'Edited while hidden' }));
+        }
+        const revision = (await api.read(card.id))!.revision;
+        await api.change({ action: 'delete', id: card.id, operation: uuid(), revision });
+        if (!noteFirst) await remove(a);
+        expect(await reopen().board()).toEqual({ tasks: [], notes: [b] });
+        expect(await trash()).toHaveLength(2);
+        const request = { action: 'restore', operation: uuid(), id: card.id, revision: revision + 1 } as const;
+        expect(await api.change({ ...request, revision })).toMatchObject({ error: 'conflict' });
+        if (restoreNoteFirst) {
+          await restore(a);
+          expect(await api.read(card.id)).toBeNull();
+        }
+        const restored = await save(api, request);
+        expect(await reopen().change(request)).toMatchObject({ replay: true, card: restored });
+        if (!restoreNoteFirst) {
+          expect(restored.links).toEqual([]);
+          expect((await api.board()).notes).toEqual([b]);
+          await restore(a);
+        }
+        expect((await reopen().read(card.id))?.links).toEqual(card.links);
+        expect(await trash()).toEqual([]);
+      });
+    }
+
+    it('keeps a blocked restore in trash until there is room in Doing', async () => {
+      const { api, trash } = await factory();
+      const doing = async (title: string) => save(api, edit(await save(api, create(title)), { status: 'doing' }));
+      const first = await doing('First');
+      await api.change({ action: 'delete', id: first.id, revision: 2, operation: uuid() });
+      const second = await doing('Second');
+      await doing('Third');
+      const restore = { action: 'restore', id: first.id, revision: 3, operation: uuid() } as const;
+      expect(await api.change(restore)).toEqual({ ok: false, error: 'limit' });
+      expect(await trash()).toHaveLength(1);
+      await save(api, edit(second, { status: 'waiting' }));
+      expect(await save(api, restore)).toMatchObject({ status: 'doing', number: 1 });
+    });
+
+    it('expires at 30 days exactly without freeing numbers or allowing late creates', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+      try {
+        const session = await factory();
+        const { api, trash, remove, restore } = session;
+        const [source] = (await api.board()).notes;
+        const input = create('Sensitive', source);
+        const card = await save(api, input);
+        const survivor = await save(api, create('Keep', source));
+        await api.change({ action: 'delete', id: card.id, revision: 1, operation: uuid() });
+        await remove(source);
+        clock.mockReturnValue(1700000000000 + 30 * 86400000 - 1);
+        expect(await trash()).toHaveLength(2);
+        clock.mockReturnValue(1700000000000 + retention);
+        expect(await api.change({ action: 'restore', id: card.id, revision: 2, operation: uuid() }))
+          .toMatchObject({ error: 'missing' });
+        await restore(source);
+        expect(await trash()).toEqual([]);
+        expect((await api.board()).notes).toHaveLength(1);
+        expect((await api.read(survivor.id))?.links).toEqual([]);
+        expect(await api.change(input)).toMatchObject({ error: 'conflict' });
+        expect((await save(api, create('Later'))).number).toBe(3);
+        if ('db' in session) {
+          expect(await session.db.get('SELECT title,details,links,deleted FROM task_cards WHERE number=1', {}))
+            .toMatchObject({ title: '', details: '{}', links: '[]', deleted: 1 });
+          expect(await session.db.get('SELECT links FROM task_cards WHERE number=2', {}))
+            .toMatchObject({ links: '[]' });
+        } else {
+          expect(session.storage.getItem('karman.tasks.v1')).not.toContain('Sensitive');
+          expect(session.storage.getItem('karman.notes.v1')).not.toContain(source.key.slice(5));
+        }
+      } finally { clock.mockRestore(); }
     });
 
     it('preserves many-to-many links on retry, detach, note deletion and task deletion', async () => {
@@ -168,7 +263,7 @@ it('keeps the original drawing intact and checks element, type, note revision an
   expect((await api.read(card.id))?.links).toEqual([{ key: source.key, element: 'stroke', revision: 1 }]);
   await note(db, 7, { action: 'delete', id: 'sketch', revision: 7, legacy: true });
   expect(await db.get('SELECT links,revision FROM task_cards WHERE owner=7', {}))
-    .toMatchObject({ links: '[]', revision: 2 });
+    .toMatchObject({ links: JSON.stringify(card.links), revision: 2 });
   expect(await other.read(foreign.id)).toEqual(foreign);
   await expect(tasks(db, 0, { action: 'board' })).rejects.toThrow();
 });
@@ -196,4 +291,66 @@ it('proposes the original bound label and ignores deleted text or an empty selec
   expect(selectedFragment(elements, { shape: true })).toEqual({ element: 'label', title: 'Проверить освещение' });
   expect(selectedFragment(elements, {})).toEqual({ element: undefined, title: '' });
   expect(selectedFragment(elements.slice(0, 1), { shape: true })).toEqual({ element: 'shape', title: '' });
+});
+
+it('restores the migrated first drawing and fragment only for its owner, rejecting stale requests', async () => {
+  const db = database(true);
+  const api = client(db, 7);
+  const saved = await note(db, 7, { action: 'load' });
+  const source = { key: 'first:sketch', revision: 6, element: 'stroke' };
+  const card = await save(api, create('Fragment', source));
+  const target = { id: 'sketch', legacy: true };
+  const remove = { ...target, action: 'delete', revision: 6 } as const;
+  await note(db, 7, remove);
+  expect(await note(db, 7, remove)).toEqual({ conflict: true });
+  expect(await note(db, 8, { action: 'trash' })).toEqual([]);
+  const restore = { ...target, action: 'restore', revision: 7 } as const;
+  expect(await note(db, 8, restore)).toEqual({ conflict: true });
+  expect(await note(db, 7, { ...restore, revision: 6 })).toEqual({ conflict: true });
+  expect(await note(db, 7, restore)).toEqual({ restored: true });
+  expect(await note(db, 7, restore)).toEqual({ conflict: true });
+  expect(await note(db, 7, { action: 'load' })).toEqual({ ...saved as object, revision: 8 });
+  expect((await api.read(card.id))?.links).toEqual(card.links);
+  await db.run("UPDATE trial_notes SET deleted=1,content='',title=''", {});
+  await db.run("UPDATE task_cards SET deleted=1,details='{}',title='',links='[]'", {});
+  expect(await note(db, 7, { action: 'trash' })).toEqual([]);
+  expect(await note(db, 7, { ...restore, revision: 8 })).toEqual({ conflict: true });
+  expect(await api.change({ action: 'restore', id: card.id, revision: 3, operation: uuid() }))
+    .toMatchObject({ error: 'missing' });
+});
+
+it('sweeps inactive owners independently and retries after interrupted cleanup', async () => {
+  const db = database();
+  const now = 1700000000000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const id = uuid();
+    for (const owner of [1, 2, 3]) {
+      clock.mockReturnValue(now + owner);
+      const api = client(db, owner);
+      await note(db, owner, { action: 'put', id, revision: 0, title: 'Secret', content });
+      const source = { key: 'note:' + id, revision: 1 };
+      await save(api, { ...create('Linked', source), id });
+      const card = await save(api, create('Private'));
+      await api.change({ action: 'delete', id: card.id, operation: uuid(), revision: 1 });
+      await note(db, owner, { action: 'delete', id, legacy: false, revision: 1 });
+    }
+    clock.mockReturnValue(now + retention + 2);
+    const interrupted = { ...db, run: (sql: string, params: Record<string, number | string>) => {
+      if (sql.includes('UPDATE notes SET')) throw Error('Interrupted');
+      return db.run(sql, params);
+    } };
+    await expect(purgeExpiredOwners(interrupted)).rejects.toThrow('Interrupted');
+    await purgeExpiredOwners(db);
+    await purgeExpiredOwners(db);
+    expect(await db.all('SELECT owner,content FROM notes ORDER BY owner', {})).toEqual([
+      { owner: 1, content: '' }, { owner: 2, content: '' }, { owner: 3, content },
+    ]);
+    expect(await db.all("SELECT owner FROM task_cards WHERE links != '[]' OR title = 'Private'", {}))
+      .toEqual([{ owner: 3 }, { owner: 3 }]);
+    expect(await note(db, 1, { action: 'put', id, revision: 0, title: 'Replay', content }))
+      .toEqual({ conflict: true });
+    expect(await note(db, 3, { action: 'restore', id, legacy: false, revision: 2 })).toEqual({ restored: true });
+    expect((await client(db, 3).read(id))?.links).toHaveLength(1);
+  } finally { clock.mockRestore(); }
 });
