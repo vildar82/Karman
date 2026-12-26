@@ -1,3 +1,13 @@
+export const retention = 30 * 24 * 60 * 60 * 1000;
+export type TrashItem = {
+  kind: 'first' | 'note' | 'task';
+  id: string;
+  title: string | null;
+  number?: number;
+  revision: number;
+  deleted: number;
+};
+
 export const sections = ['inbox', 'next', 'doing', 'waiting', 'backlog', 'archive'] as const;
 export const milestones = ['implemented', 'merged', 'released', 'accepted'] as const;
 export type Section = typeof sections[number];
@@ -24,7 +34,7 @@ export type Card = Fields & {
   completed: number | null;
   history: { at: number; proof: string }[];
 };
-export type StoredCard = Card & { operation: string; deleted: boolean };
+export type StoredCard = Card & { operation: string; deleted: boolean | number };
 export type Summary = Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' | 'revision' | 'updated'>;
 export type Board = { tasks: Summary[]; notes: NoteRef[] };
 type Existing = { id: string; revision: number; operation: string };
@@ -36,6 +46,7 @@ export type Mutation =
     | { action: 'attach'; source: Source }
     | { action: 'detach'; key: string; linkRevision: number }
     | { action: 'delete' }
+    | { action: 'restore' }
   );
 export type TaskRequest = { action: 'board' } | { action: 'read'; id: string } | Mutation;
 export type Failure = { ok: false; error: 'missing' | 'conflict' | 'limit' | 'note' | 'invalid' };
@@ -86,7 +97,7 @@ export function validMutation(input: Mutation): boolean {
   if (input.action === 'detach') {
     return noteKey(input.key) && Number.isSafeInteger(input.linkRevision) && input.linkRevision > 0;
   }
-  if (input.action !== 'edit') return input.action === 'delete';
+  if (input.action !== 'edit') return input.action === 'delete' || input.action === 'restore';
   const f = input.fields;
   return !!f && validText(f.title, 200) && !!f.title.trim() && validText(f.project, 100) &&
     validText(f.description, 16000) && validText(f.proof, 2000) && sections.includes(f.status) &&
@@ -123,7 +134,7 @@ function link(source: Source, revision: number): Link {
 export function prepare(input: Mutation, current: StoredCard | undefined, now: number): StoredCard | Result {
   if (!validMutation(input)) return { ok: false, error: 'invalid' };
   const operation = input.action === 'create' ? input.id : input.operation;
-  if (current?.operation === operation &&
+  if (current?.operation === operation && !!current.deleted === (input.action === 'delete') &&
       (input.action === 'create' ? current.revision === 1 : current.revision === input.revision + 1)) {
     return { ok: true, card: publicCard(current), replay: true };
   }
@@ -136,12 +147,18 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
       links: input.source ? [link(input.source, 1)] : [], deleted: false, completed: null, history: [],
     };
   }
+  if (input.action === 'restore') {
+    if (!current || typeof current.deleted !== 'number' || current.deleted <= 1 ||
+        current.deleted + retention <= now) return { ok: false, error: 'missing' };
+    if (input.revision !== current.revision) return { ok: false, error: 'conflict' };
+    return { ...current, operation, revision: current.revision + 1, updated: now, deleted: false };
+  }
   if (!current || current.deleted) return { ok: false, error: 'missing' };
   if (current.revision !== input.revision) return { ok: false, error: 'conflict' };
   const revision = current.revision + 1;
   const next = { ...current, operation, revision, updated: Math.max(now, current.updated + 1) };
   if (input.action === 'delete') {
-    return { ...next, ...newFields(), links: [], completed: null, history: [], deleted: true };
+    return { ...next, deleted: now };
   }
   if (input.action === 'attach') {
     if (current.links.some(l => l.key === input.source.key)) return { ok: true, card: publicCard(current) };

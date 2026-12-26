@@ -163,3 +163,32 @@ test('prevents a task from attaching to an unsaved sketch, rejects stale changes
     await expect(dialog.getByRole('heading', { name: '#2' })).toBeVisible();
     expect((await board()).tasks).toMatchObject([{ title: 'Изменение', links: [] }]);
   });
+
+test('restores a first drawing and a card in both themes on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { db, button, board } = await setup(page);
+  const id = crypto.randomUUID();
+  await tasks(db, 1, { action: 'create', id, title: 'ДлинноеНазвание'.repeat(10),
+    source: { key: 'first:drawing', revision: 6 } });
+  await tasks(db, 1, { action: 'delete', id, revision: 1, operation: crypto.randomUUID() });
+  await button('Удалить · Первый рисунок').click();
+  await button('Удалить').click();
+  await button('Корзина').click();
+  const trash = page.locator('.trash-body');
+  await expect(trash.locator('time')).toHaveCount(2);
+  await expect(trash).not.toContainText('Смета');
+  for (const theme of ['dark', 'light']) {
+    if (theme === 'light') await page.evaluate('window.light()');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    expect(await trash.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/trash-' + theme + '.png' });
+  }
+  await trash.locator('li').filter({ hasText: 'Первый рисунок' }).getByRole('button').click();
+  await expect(trash.locator('time')).toHaveCount(1);
+  expect((await board()).tasks).toEqual([]);
+  await button('Восстановить').click();
+  await expect(trash).toContainText('Корзина пуста');
+  await button('Закрыть').click();
+  await expect(button('Первый рисунок')).toBeVisible();
+  expect((await board()).tasks[0].links[0].key).toBe('first:drawing');
+});

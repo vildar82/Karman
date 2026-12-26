@@ -63,3 +63,21 @@ function memoryStorage(): Storage {
 }
 
 notesApiContract(() => createBrowserNotesApi(memoryStorage()));
+
+it('restores a pre-trash browser document without accepting old saves or showing hidden text', () => {
+  const storage = memoryStorage();
+  const original = { id: 'old', revision: 8, title: 'Plan', updatedAt: '2026-11-01T00:00:00Z',
+    createdAt: '2026-11-01T00:00:00Z', document: { version: 1, elements: [{ type: 'text', text: 'Lamp' }] } };
+  storage.setItem('karman.notes.v1', JSON.stringify([original]));
+  const api = createBrowserNotesApi(storage);
+  const saved = api.get(original.id)!;
+  expect(api.remove(saved.id, saved.revision)).toBe(true);
+  expect(api.remove(saved.id, saved.revision)).toBe(false);
+  expect(api.list('Lamp')).toEqual([]);
+  expect(api.get(saved.id)).toBeUndefined();
+  expect(api.restore(saved.id, 8)).toBe(false);
+  expect(api.restore(saved.id, 9)).toBe(true);
+  expect(api.restore(saved.id, 9)).toBe(false);
+  expect(() => api.save(saved.id, saved.document, 'Obsolete', 8)).toThrow('Conflict');
+  expect(api.list('Lamp')).toEqual([{ ...original, revision: 10 }]);
+});

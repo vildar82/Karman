@@ -1,4 +1,5 @@
-import { removeBrowserLinks } from '../tasks/browser';
+import { retention, type TrashItem } from '../../trial/backend/lib/taskModel';
+import { browserTrash, updateBrowserLinks } from '../tasks/browser';
 import { matches } from '../../trial/backend/lib/search';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 
@@ -21,13 +22,37 @@ export interface NotesApi {
   get(id: string): Note | undefined;
   create(title: string): Note;
   save(id: string, document: NoteDocument, title?: string, expectedRevision?: number): Note;
+  trash(): Promise<TrashItem[]>;
+  restore(id: string, revision: number): boolean;
   remove(id: string, revision: number): boolean;
 }
 
 export function createBrowserNotesApi(storage: Storage): NotesApi {
   const key = 'karman.notes.v1';
-  const read = (): Note[] => JSON.parse(storage.getItem(key) ?? '[]') as Note[];
-  const write = (notes: Note[]) => storage.setItem(key, JSON.stringify(notes));
+  type StoredNote = Note & { deleted?: number };
+  const write = (notes: StoredNote[]) => storage.setItem(key, JSON.stringify(notes));
+
+  function read() {
+    const rows: StoredNote[] = JSON.parse(storage.getItem(key) ?? '[]');
+    const cutoff = Date.now() - retention;
+    const expired = rows.filter(n => n.deleted && n.deleted <= cutoff);
+    if (!expired.length) return rows;
+    const kept = rows.filter(n => !n.deleted || n.deleted > cutoff);
+    write(kept);
+    return kept;
+  }
+
+  function move(id: string, revision: number, restore: boolean) {
+    const notes = read();
+    const row = notes.find(n => n.id === id && n.revision === revision);
+    if (!row || !!row.deleted !== restore) return false;
+    if (restore) delete row.deleted;
+    else row.deleted = Date.now();
+    row.revision++;
+    write(notes);
+    updateBrowserLinks(storage, id);
+    return true;
+  }
 
   function timestamp(notes: Note[]) {
     const latest = notes.reduce((time, item) => Math.max(time, Date.parse(item.updatedAt)), 0);
@@ -35,9 +60,9 @@ export function createBrowserNotesApi(storage: Storage): NotesApi {
   }
 
   return {
-    list: (query = '') => read().filter(n => matches(query, n.title, n.document.elements))
+    list: (query = '') => read().filter(n => !n.deleted && matches(query, n.title, n.document.elements))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    get: (id) => read().find((note) => note.id === id),
+    get: (id) => read().find((note) => !note.deleted && note.id === id),
     create: (title) => {
       const notes = read();
       const now = timestamp(notes);
@@ -48,18 +73,17 @@ export function createBrowserNotesApi(storage: Storage): NotesApi {
       write([...notes, note]);
       return note;
     },
-    remove: (id, revision) => {
-      const notes = read();
-      const index = notes.findIndex(item => item.id === id && item.revision === revision);
-      if (index < 0) return false;
-      notes.splice(index, 1);
-      write(notes);
-      removeBrowserLinks(storage, id);
-      return true;
+    remove: (id, revision) => move(id, revision, false),
+    restore: (id, revision) => move(id, revision, true),
+    trash: async () => {
+      const rows: TrashItem[] = read().flatMap(({ id, title, revision, deleted }) =>
+        deleted ? [{ kind: 'note', id, title, revision, deleted }] : []);
+      const tasks = await browserTrash(storage, () => new Set(read().map(n => 'note:' + n.id)));
+      return [...rows, ...tasks].sort((a, b) => b.deleted - a.deleted);
     },
     save: (id, document, title, expectedRevision) => {
       const notes = read();
-      const index = notes.findIndex((note) => note.id === id);
+      const index = notes.findIndex((note) => !note.deleted && note.id === id);
       if (index < 0) throw new Error('Note not found');
       const previous = notes[index];
       if (expectedRevision !== undefined && previous.revision !== expectedRevision) throw Error('Conflict');

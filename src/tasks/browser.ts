@@ -1,5 +1,6 @@
+import { newFields, retention } from '../../trial/backend/lib/taskModel';
 import { hasElement, prepare, publicCard, sourceOf, summary, visible } from '../../trial/backend/lib/taskModel';
-import type { Mutation, Result, StoredCard, TaskApi } from '../../trial/backend/lib/taskModel';
+import type { Mutation, Result, StoredCard, TaskApi, TrashItem } from '../../trial/backend/lib/taskModel';
 import type { NotesApi } from '../notes/api';
 
 export const taskKey = 'karman.tasks.v1';
@@ -9,11 +10,10 @@ async function withTaskLock<T>(work: () => T) {
 }
 
 export function browserTasks(storage: Storage, notes: NotesApi): TaskApi {
-  const read = (): StoredCard[] => JSON.parse(storage.getItem(taskKey) ?? '[]');
   const refs = () => notes.list().map(({ id, title, revision }) => ({ key: 'note:' + id, title, revision }));
 
   function change(input: Mutation): Result {
-    const all = read();
+    const all = purgeCards(storage);
     const current = all.find(item => item.id === input.id);
     const next = prepare(input, current, Date.now());
     if ('ok' in next) return next.ok && next.card ? { ...next, card: visible(next.card, refs()) } : next;
@@ -31,19 +31,19 @@ export function browserTasks(storage: Storage, notes: NotesApi): TaskApi {
     }
     if (!current) next.number = all.reduce((max, item) => Math.max(max, item.number), 0) + 1;
     const saved = visible(next, refs());
-    storage.setItem(taskKey, JSON.stringify([...others, saved]));
+    storage.setItem(taskKey, JSON.stringify([...others, next]));
     return { ok: true, card: publicCard(saved) };
   }
 
   return {
     async board() {
       const notes = refs();
-      const tasks = read().filter(c => !c.deleted).map(c => visible(summary(c), notes))
+      const tasks = cards(storage).filter(c => !c.deleted).map(c => visible(summary(c), notes))
         .sort((a, b) => b.updated - a.updated || b.number - a.number);
       return { tasks, notes };
     },
     async read(id) {
-      const card = read().find(c => c.id === id && !c.deleted);
+      const card = cards(storage).find(c => c.id === id && !c.deleted);
       return card ? publicCard(visible(card, refs())) : null;
     },
     async change(input) {
@@ -52,24 +52,52 @@ export function browserTasks(storage: Storage, notes: NotesApi): TaskApi {
   };
 }
 
-// The note is removed synchronously. Readers hide its links even if a reload interrupts cleanup.
-export function removeBrowserLinks(storage: Storage, id: string) {
-  if (globalThis.navigator?.locks) {
-    void navigator.locks.request(taskKey, () => prune(storage, id));
-  } else prune(storage, id);
+export function browserTrash(storage: Storage, retained: () => Set<string>): Promise<TrashItem[]> {
+  return withTaskLock(() => purgeCards(storage, retained()).flatMap<TrashItem>(
+    ({ id, title, number, revision, deleted }) =>
+      typeof deleted === 'number' && deleted > 1 ? [{ kind: 'task', id, title, number, revision, deleted }] : []));
 }
 
-function prune(storage: Storage, id: string) {
-  const all: StoredCard[] = JSON.parse(storage.getItem(taskKey) ?? '[]');
+function cards(storage: Storage): StoredCard[] {
+  return JSON.parse(storage.getItem(taskKey) ?? '[]');
+}
+
+function purgeCards(storage: Storage, retained?: Set<string>) {
+  const all = cards(storage);
+  const now = Date.now();
   let changed = false;
   for (const item of all) {
-    const links = item.links.filter(link => link.key !== 'note:' + id);
-    if (links.length === item.links.length) continue;
+    if (retained) {
+      const links = item.links.filter(link => retained.has(link.key));
+      if (links.length !== item.links.length) {
+        item.links = links;
+        item.revision++;
+        item.operation = '';
+        changed = true;
+      }
+    }
+    if (typeof item.deleted !== 'number' || item.deleted <= 1 || item.deleted + retention > now) continue;
     changed = true;
-    item.links = links;
-    item.revision++;
-    item.operation = '';
-    item.updated = Date.now();
+    Object.assign(item, newFields(), { links: [], history: [], completed: null, operation: '',
+      revision: item.revision + 1, deleted: true });
   }
   if (changed) storage.setItem(taskKey, JSON.stringify(all));
+  return all;
+}
+
+export function updateBrowserLinks(storage: Storage, id: string) {
+  const update = () => {
+    const all = purgeCards(storage);
+    let changed = false;
+    for (const item of all) {
+      if (item.deleted || !item.links.some(link => link.key === 'note:' + id)) continue;
+      changed = true;
+      item.revision++;
+      item.operation = '';
+      item.updated = Date.now();
+    }
+    if (changed) storage.setItem(taskKey, JSON.stringify(all));
+  };
+  if (globalThis.navigator?.locks) void withTaskLock(update);
+  else update();
 }

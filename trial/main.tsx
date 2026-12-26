@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import { Trash } from '../src/Trash';
+import type { TrashItem } from './backend/lib/taskModel';
 import { NotesList } from '../src/App';
 import { getLanguage, messages } from '../src/i18n';
 import '../src/styles.css';
@@ -268,8 +270,15 @@ function Karman() {
   }));
   const find = (id: string) => notes.find(n => n.id === id)!.entry;
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
-    taskButton={<Tasks api={taskApi} language={language} disabled={busy}
-      openNote={openLinked} protect={protectDraft} />}
+    taskButton={<>
+      <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft} />
+      <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => search(query)}
+        list={() => call({ action: 'trash' }) as Promise<TrashItem[]>}
+        restoreNote={async ({ kind, id, revision }) => {
+          const result = await call({ action: 'restore', legacy: kind === 'first', id, revision });
+          return (result as { restored?: boolean })?.restored === true;
+        }} />
+    </>}
     error={deleteError ? text.deleteError : error ? labels.load : undefined}
     query={query} search={search} remove={id => remove(find(id))} open={id => open(find(id))}
     createNote={() => {

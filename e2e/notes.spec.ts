@@ -85,4 +85,12 @@ test('renames, filters, cancels and confirms deletion across reloads', async ({ 
   await button('Delete').click();
   await page.reload();
   await expect(page.getByText('No notes yet')).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('Trash').click();
+  await expect(page.locator('time')).toBeVisible();
+  await expect(page.locator('.trash-body')).toContainText('Кухня');
+  await button('Restore').click();
+  await expect(page.getByText('Trash is empty')).toBeVisible();
+  await button('Close').click();
+  await expect(button('Кухня')).toBeVisible();
 });

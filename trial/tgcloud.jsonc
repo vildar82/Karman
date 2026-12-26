@@ -1,3 +1,6 @@
 {
-  "static": { "source": "dist" }
+  "static": { "source": "dist" },
+  "schedules": {
+    "trash-cleanup": { "task": "emptyTrash", "cron": "*/15 * * * *" }
+  }
 }

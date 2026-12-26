@@ -1,4 +1,4 @@
-import { unlinkDeletedNote } from './tasks.js';
+import { moveNote, purge, trash } from './trash.js';
 import { matches } from './search.js';
 
 type Params = Record<string, string | number>;
@@ -10,14 +10,18 @@ export interface Database {
 
 export type Request =
   | { action: 'list'; query?: string; first?: string; untitled?: string }
+  | { action: 'trash' }
   | { action: 'delete'; legacy: boolean; id: string; revision: number }
+  | { action: 'restore'; legacy: boolean; id: string; revision: number }
   | { action: 'load'; id?: string }
   | { action: 'open'; id: string }
   | { action: 'save' | 'put' | 'updateFirst'; id: string; revision: number; content: string; title?: string };
 
 export async function note(db: Database, owner: number, input: Request) {
   if (!Number.isSafeInteger(owner) || owner <= 0) throw Error('Invalid user');
+  if (input.action === 'trash') return trash(db, owner);
   if (input.action === 'list') {
+    if (!input.query) await purge(db, owner);
     const query = input.query?.trim() ?? '';
     const data = query ? ', content' : '';
     const rows = await db.all(
@@ -37,20 +41,7 @@ export async function note(db: Database, owner: number, input: Request) {
       return matches(query, title, JSON.parse(content).elements) ? [entry] : [];
     });
   }
-  if (input.action === 'delete') {
-    if (typeof input.legacy !== 'boolean' || typeof input.id !== 'string' || !Number.isSafeInteger(input.revision)) {
-      throw Error('Invalid deletion');
-    }
-    // Reserve the key against replay of a delayed create request, without keeping the document.
-    const table = input.legacy ? 'trial_notes' : 'notes';
-    const result = await db.run(
-      `UPDATE ${table} SET deleted = 1, content = '', title = '', revision = revision + 1
-       WHERE owner = :owner AND id = :id AND revision = :revision AND deleted IS NULL`,
-      { ':owner': owner, ':id': input.id, ':revision': input.revision });
-    if (result.rowsAffected !== 1) return { conflict: true };
-    await unlinkDeletedNote(db, owner, (input.legacy ? 'first:' : 'note:') + input.id);
-    return { deleted: true };
-  }
+  if (input.action === 'delete' || input.action === 'restore') return moveNote(db, owner, input);
   if (input.action === 'open') {
     return db.get(
       'SELECT id, title, revision, content FROM notes WHERE owner = :owner AND id = :id AND deleted IS NULL',
