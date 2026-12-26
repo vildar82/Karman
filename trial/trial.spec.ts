@@ -3,9 +3,13 @@ import { expect, test } from '@playwright/test';
 import { note } from './backend/lib/note.js';
 import type { Database, Request } from './backend/lib/note.js';
 
-function database(): Database {
+function database(seed = false): Database {
   const sql = new DatabaseSync(':memory:');
   sql.exec('CREATE TABLE trial_notes(owner INTEGER PRIMARY KEY, id TEXT, revision INTEGER, content TEXT)');
+  if (seed) {
+    sql.exec(`INSERT INTO trial_notes VALUES (7,'sketch',6,'{"version":1,"elements":[{"id":"stroke"}]}')`);
+  }
+  sql.exec('ALTER TABLE trial_notes ADD COLUMN title TEXT');
   sql.exec(`CREATE TABLE notes(owner INTEGER, id TEXT, title TEXT, revision INTEGER, content TEXT,
     updated INTEGER, PRIMARY KEY(owner,id))`);
   return {
@@ -27,7 +31,23 @@ test('isolates accounts and rejects stale writes atomically', async () => {
   await expect(note(db, 2, edit)).resolves.toEqual({ conflict: true });
   await expect(note(db, 1, edit)).resolves.toEqual({ id: 'test', revision: 2 });
   await expect(note(db, 1, { ...input, revision: 1 })).resolves.toEqual({ conflict: true });
-  await expect(note(db, 1, { action: 'load' })).resolves.toEqual({ id: 'test', revision: 2, content: edit.content });
+  await expect(note(db, 1, { action: 'load' })).resolves.toEqual({
+    id: 'test', title: null, revision: 2, content: edit.content,
+  });
+});
+
+test('renames a migrated drawing without losing strokes or allowing stale or foreign writes', async () => {
+  const db = database(true);
+  const content = '{"version":1,"elements":[{"id":"stroke"}]}';
+  const rename = { action: 'updateFirst', id: 'sketch', revision: 6, content, title: 'План' } as const;
+  await expect(note(db, 8, rename)).resolves.toEqual({ conflict: true });
+  await expect(note(db, 7, rename)).resolves.toEqual({ id: 'sketch', revision: 7 });
+  await expect(note(db, 7, { ...rename, title: 'Stale' })).resolves.toEqual({ conflict: true });
+  await note(db, 7, { ...rename, action: 'save', revision: 7, title: 'First drawing' });
+  await expect(note(db, 7, { action: 'load' })).resolves.toEqual({
+    id: 'sketch', title: 'План', revision: 8, content,
+  });
+  await expect(note(db, 8, { action: 'list' })).resolves.toEqual([]);
 });
 
 test('preserves the original sketch and scopes new notes to the verified owner', async () => {
@@ -39,7 +59,7 @@ test('preserves the original sketch and scopes new notes to the verified owner',
   const added = { action: 'put', revision: 0, id: 'another', title: 'Plan', content } as const;
   await note(db, 7, added);
   await expect(note(db, 7, { action: 'list' })).resolves.toEqual([
-    { id: 'original', legacy: 1, title: '' }, { id: 'another', legacy: 0, title: 'Plan' },
+    { id: 'original', legacy: 1, title: null }, { id: 'another', legacy: 0, title: 'Plan' },
   ]);
   await expect(note(db, 8, { action: 'list' })).resolves.toEqual([]);
   await expect(note(db, 8, { action: 'open', id: added.id })).resolves.toBeNull();
@@ -48,7 +68,7 @@ test('preserves the original sketch and scopes new notes to the verified owner',
   await expect(note(db, 7, { ...added, revision: 1, title: 'Trip' })).resolves.toMatchObject({ revision: 2 });
   await expect(note(db, 7, { ...added, revision: 1 })).resolves.toEqual({ conflict: true });
   await expect(note(db, 7, { action: 'open', id: added.id })).resolves.toMatchObject({ title: 'Trip' });
-  await expect(note(db, 7, { action: 'load' })).resolves.toEqual({ id: 'original', revision: 6, content });
+  await expect(note(db, 7, { action: 'load' })).resolves.toEqual({ id: 'original', title: null, revision: 6, content });
   await expect(note(db, 0, { action: 'list' })).rejects.toThrow();
 });
 
@@ -135,7 +155,7 @@ test('shows the existing drawing first on a narrow dark Telegram screen without 
   const calls: string[] = [];
   await page.exposeFunction('invoke', (input: Request) => {
     calls.push(input.action);
-    if (input.action === 'list') return [{ id: 'original', title: '', legacy: 1 }];
+    if (input.action === 'list') return [{ id: 'original', title: null, legacy: 1 }];
     return { id: 'original', revision: 6, content: '{"version":1,"elements":[]}' };
   });
   await page.route('https://telegram.org/js/**', route => route.fulfill({
@@ -158,4 +178,28 @@ test('shows the existing drawing first on a narrow dark Telegram screen without 
   await page.getByText('К заметкам').click();
   await expect(page.getByText('Мои заметки')).toBeVisible();
   expect(calls).toEqual(['list', 'load', 'list']);
+});
+
+test('autosaves the first drawing title and restores it after reopening', async ({ page }) => {
+  const db = database();
+  await note(db, 1, { action: 'save', id: 'old', revision: 0, content: '{"version":1,"elements":[]}' });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.exposeFunction('invoke', (input: Request) => note(db, 1, input));
+  await page.route('https://telegram.org/js/**', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.Telegram = { WebApp: { ready() {}, expand() {}, initDataUnsafe: { user: { language_code: 'ru' } },
+      Serverless: { call(name, input, done) { window.invoke(input).then(row => done(null, row)); } }
+    } };`,
+  }));
+  await page.goto('/');
+  await page.getByText('Первый рисунок').click();
+  const title = page.getByRole('textbox', { name: 'Название' });
+  await expect(title).toHaveValue('Первый рисунок');
+  await title.fill('Схема двора');
+  await expect(page.locator('.editor-header [role=status]')).toHaveText('Сохранено');
+  await page.getByText('К заметкам').click();
+  await expect(page.getByText('Схема двора')).toBeVisible();
+  await page.reload();
+  await page.getByText('Схема двора').click();
+  await expect(title).toHaveValue('Схема двора');
 });

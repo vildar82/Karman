@@ -10,7 +10,7 @@ import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
 import type { Note, Status } from './saves';
 
-type Entry = { id: string; title: string; legacy: number };
+type Entry = { id: string; title: string | null; legacy: number };
 type Theme = 'dark' | 'light';
 type WebApp = {
   colorScheme: Theme;
@@ -62,7 +62,6 @@ function Editor({ note, theme, back, reload }: {
   note: Note; theme: Theme; back: () => void; reload: (current: Note) => void;
 }) {
   const [title, setTitle] = useState(note.title);
-  const [legacy, setLegacy] = useState(note.legacy);
   const [status, setStatus] = useState<Status>(note.revision ? 'saved' : 'saving');
   const [saves] = useState(() => createSaves(note, call, setStatus));
   const [elements] = useState<readonly ExcalidrawElement[]>(() => JSON.parse(note.content).elements);
@@ -90,7 +89,6 @@ function Editor({ note, theme, back, reload }: {
 
   function copy() {
     const name = (labels.copyTitle + ' · ' + title).slice(0, 120);
-    setLegacy(false);
     setTitle(name);
     saves.copy(name);
   }
@@ -98,9 +96,8 @@ function Editor({ note, theme, back, reload }: {
   return <div className="editor">
     <header className="editor-header">
       <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>
-      {legacy ? <strong>{title}</strong> :
-        <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
-          onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />}
+      <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
+        onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />
       <span role="status">{labels[status]}</span>
       {status === 'failed' && <button onClick={saves.retry}>{text.retry}</button>}
       {status === 'conflict' && <>
@@ -157,7 +154,7 @@ function Karman() {
       const row = await call({ action: legacy ? 'load' : 'open', id: entry.id }) as Note;
       const doc = JSON.parse(row.content);
       if (row.id !== entry.id || doc.version !== 1 || !Array.isArray(doc.elements)) throw Error('Invalid note');
-      setNote({ ...row, legacy, title: legacy ? labels.first : row.title });
+      setNote({ ...row, legacy, title: row.title ?? labels.first });
     } catch { setError(true); }
     finally { setBusy(false); }
   }
@@ -173,7 +170,7 @@ function Karman() {
   const notes = entries.map(entry => ({
     entry,
     id: entry.legacy + ':' + entry.id,
-    title: entry.legacy ? labels.first : entry.title || text.untitledNote,
+    title: (entry.title ?? labels.first) || text.untitledNote,
   }));
   return <NotesList language={language} notes={notes} busy={busy} error={error ? labels.load : undefined}
     open={id => open(notes.find(n => n.id === id)!.entry)}

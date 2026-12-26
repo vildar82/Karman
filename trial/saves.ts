@@ -17,7 +17,7 @@ export function createSaves(initial: Note, send: (input: Request) => Promise<unk
     report('saving');
     try {
       const { id, revision, content, title, legacy } = snapshot;
-      const result = await send({ action: legacy ? 'save' : 'put', id, revision, content, title }) as
+      const result = await send({ action: legacy ? 'updateFirst' : 'put', id, revision, content, title }) as
         { conflict?: boolean; id?: string; revision?: number };
       if (result.conflict) {
         paused = true;
