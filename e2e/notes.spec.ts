@@ -53,13 +53,36 @@ test('creates a note, saves text, and opens it after reloading', async ({ page }
   await expect.poll(async () => page.evaluate(() => localStorage.getItem('karman.notes.v1'))).toContain('A saved thought');
   const elementId = await page.evaluate(() => JSON.parse(localStorage.getItem('karman.notes.v1')!)[0].document.elements[0].id);
   await page.reload();
-  await page.getByRole('button', { name: 'Untitled note' }).click();
+  await page.getByRole('searchbox').fill('VED TH');
+  await page.getByRole('button', { name: 'Untitled note', exact: true }).click();
   await expect(page.locator('.excalidraw')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
   await page.locator('canvas.interactive').dblclick({ position: { x: 260, y: 260 } });
   await expect(page.locator('textarea')).toHaveValue('A saved thought');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Back to notes' }).click();
-  await page.getByRole('button', { name: 'Untitled note' }).click();
+  await page.getByRole('button', { name: 'Untitled note', exact: true }).click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('karman.notes.v1')!)[0].document.elements[0].id)).toBe(elementId);
+});
+
+test('renames, filters, cancels and confirms deletion across reloads', async ({ page }) => {
+  await page.goto('/');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Create note').click();
+  await page.getByLabel('Title', { exact: true }).fill('Кухня');
+  await button('Back to notes').click();
+  const search = page.getByRole('searchbox');
+  await search.fill('двор');
+  await expect(page.getByText('No results')).toBeVisible();
+  await search.fill('УХН');
+  await button('Кухня').click();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Кухня');
+  await button('Back to notes').click();
+  await button('Delete · Кухня').click();
+  await button('Cancel').click();
+  await expect(button('Кухня')).toBeVisible();
+  await button('Delete · Кухня').click();
+  await button('Delete').click();
+  await page.reload();
+  await expect(page.getByText('No notes yet')).toBeVisible();
 });
