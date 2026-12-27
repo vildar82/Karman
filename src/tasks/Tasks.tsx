@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { newFields, validSchedule } from '../../trial/backend/lib/taskModel';
+import { nextOccurrence } from '../../trial/backend/lib/recurrence';
 import type { Board, Card, Failure, Fields, Link, Mutation, NoteRef, Source } from '../../trial/backend/lib/taskModel';
 import type { Summary, TaskApi } from '../../trial/backend/lib/taskModel';
 import { messages } from '../i18n';
@@ -99,7 +100,9 @@ function TaskDialog({
   const undo = useTrashNotice(language);
   const [now, setNow] = useState(Date.now);
   const changedReminder = draft.reminder && draft.reminder.at !== card?.reminder?.at;
-  const dateError = !validSchedule(draft) ? t.badTime :
+  const badRule = draft.repeat && (!validSchedule({ dueAt: draft.dueAt, repeat: draft.repeat }) ||
+    !nextOccurrence(draft.dueAt!, draft.repeat, now));
+  const dateError = badRule ? t.invalidRepeat : !validSchedule(draft) ? t.badTime :
     changedReminder && draft.reminder!.at <= now ? t.future : undefined;
 
   function source(): Source {
@@ -185,6 +188,9 @@ function TaskDialog({
       if (!value || view === 'pickTask') reset('list');
       else showCard(value);
       setSaved(true);
+      if (value?.nextId && input.action === 'edit') {
+        try { setBoard(await api.board()); } catch { setError('failed'); }
+      }
     } catch { setError('offline'); }
     finally { busyRef.current = false; setBusy(false); }
   }
@@ -265,7 +271,7 @@ function TaskDialog({
     }
     if (card) void send({ action: 'edit', ...target(card), fields: draft });
     else void send({ action: 'create', id: newId, title: draft.title,
-      dueAt: draft.dueAt, reminder: draft.reminder,
+      dueAt: draft.dueAt, reminder: draft.reminder, repeat: draft.repeat,
       project: draft.project, description: draft.description, source: origin });
   }
   function target(task: Summary) {
@@ -286,6 +292,7 @@ function TaskDialog({
   const heading = view === 'form' ? (card ? '#' + card.number : t.newTask)
     : view === 'pickNote' ? t.linkNote : view === 'pickTask' ? t.linkTask : t.tasks;
   const conflict = error === 'conflict' || error === 'missing';
+  const following = card?.nextId && board?.tasks.find(task => task.id === card.nextId);
 
   return <dialog ref={dialog} className="tasks-dialog" data-view={view} aria-label={t.tasks}
     onCancel={e => {
@@ -337,11 +344,15 @@ function TaskDialog({
           </button>)}
         </>}
         {view === 'form' && <>
-          <TaskForm editing={editing} key={card?.id ?? newId} language={language} card={card} fields={draft}
+          <TaskForm editing={editing} key={'form-' + (card?.id ?? newId)}
+            language={language} card={card} fields={draft}
             now={now} telegram={!!allowReminder}
             origin={origin && current ? title(current) : undefined} fragment={!!origin?.element}
             update={value => { setDraft(value); setSaved(false); if (!conflict) setError(undefined); }}
             submit={submit} />
+          {following && <button disabled={dirty} onClick={() => read(following.id)}>
+            {t.successor} · #{following.number}
+          </button>}
           {card && attachments?.(card, revision => {
             const updated = { ...card, revision };
             setCard(updated);

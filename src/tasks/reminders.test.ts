@@ -15,6 +15,32 @@ const setup = async () => {
 };
 afterEach(() => { vi.restoreAllMocks(); });
 
+it('skips a missed reminder without losing its lead or inheriting the original delivery claim', async () => {
+  const { db, now, send } = await setup();
+  const task = crypto.randomUUID();
+  const day = 86400000;
+  const repeat = { unit: 'day', interval: 1, zone: 'UTC' } as const;
+  await tasks(db, 7, { ...planned, id: task, dueAt: at + day, repeat });
+  now.mockReturnValue(at);
+  await deliver(db, send);
+  send.mockClear();
+  const finish = async (id: string) => {
+    const result = await tasks(db, 7, { action: 'edit', id, revision: 1, operation: crypto.randomUUID(),
+      fields: { ...newFields(), title: 'Test', status: 'archive', proof: 'Done' } });
+    if (!result || !('ok' in result) || !result.ok) throw Error('Archive failed');
+    return result.card!.nextId!;
+  };
+  now.mockReturnValue(at + day + 60000);
+  const next = await finish(task);
+  await deliver(db, send);
+  expect(send).not.toHaveBeenCalled();
+  const third = await finish(next);
+  now.mockReturnValue(at + 2 * day);
+  await Promise.all([deliver(db, send), deliver(db, send)]);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await tasks(db, 7, { action: 'read', id: third })).toMatchObject({ delivery: 'sent' });
+});
+
 it('claims once across concurrent ticks and sends only opted-in owner cards', async () => {
   const { db, now, send } = await setup();
   await tasks(db, 8, { ...planned, reminder: undefined });

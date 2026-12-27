@@ -240,6 +240,17 @@ body:has(.tasks-dialog[open]) { overflow: hidden; }
 .task-properties label { flex: 1 1 138px; min-width: 0; }
 .tasks-dialog .task-schedule label { flex-basis: 235px; }
 .task-schedule input { min-height: 46px; max-width: 100%; }
+.repeat-settings { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.repeat-settings .notice { margin: 0; line-height: 1.5; }
+.repeat-settings strong { color: var(--ink); }
+.repeat-settings > button { justify-self: start; }
+.tasks-dialog .repeat-settings .task-properties label:first-child { flex-basis: 170px; }
+.tasks-dialog .repeat-settings .task-properties label + label { flex: 0 1 94px; }
+.repeat-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.tasks-dialog .repeat-days button { padding: 6px; flex: 1; min-width: 34px; }
+.tasks-dialog .repeat-days button[aria-pressed=true] {
+  color: var(--action); background: var(--tint); border-color: currentColor; text-decoration: underline;
+}
 .task-deadline { display: block; margin-block: 7px; font-size: 14px; color: var(--subtle); }
 .task-deadline[data-state=soon] { color: #885000; font-weight: 650; }
 [data-theme=dark] .task-deadline[data-state=soon] { color: #ffce80; }

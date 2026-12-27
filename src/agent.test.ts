@@ -134,6 +134,27 @@ test('an agent can edit a deadline but cannot arm or silently move an owner remi
   expect((await run('task-read', { id })).data).toMatchObject({ title: 'C', dueAt, reminder });
 });
 
+test('the personal bot schedules, completes and stops a series without exposing or copying files', async () => {
+  await allow();
+  const dueAt = Date.UTC(2032, 0, 4, 10);
+  const repeat = { unit: 'week', interval: 2, zone: 'UTC', weekdays: [1, 3] };
+  const { id } = await run('task-create', { fields: { title: 'Test', dueAt, repeat } });
+  expect((await run('tasks')).data[0]).toMatchObject({ dueAt, repeat });
+  const files = '[{"name":"test.txt"}]';
+  await db.run('UPDATE task_cards SET files=:files WHERE owner=7', { ':files': files });
+  expect((await run('task-edit', { id, revision: 1, fields: { status: 'archive' } })).error).toBe('invalid');
+  const nextAt = Date.UTC(2032, 1, 3, 10);
+  const { revision } = await run('task-edit', { id, revision: 1, fields: { repeat: { ...repeat, nextAt } } });
+  const finish = { id, revision, fields: { status: 'archive', proof: 'Checked' } };
+  const { nextId } = await run('task-edit', finish);
+  expect((await run('task-edit', finish)).error).toBe('conflict');
+  expect((await run('task-read', { id: nextId })).data).toMatchObject({ dueAt: nextAt, repeat, status: 'inbox' });
+  expect(await db.all('SELECT files FROM task_cards WHERE owner=7 ORDER BY number', {}))
+    .toEqual([{ files }, { files: null }]);
+  expect((await run('task-edit', { id: nextId, revision: 1, fields: { repeat: null } })).revision).toBe(2);
+  expect((await run('task-read', { id: nextId })).data).not.toHaveProperty('repeat');
+});
+
 const diagram = [
   ['rectangle', 'a', 0, 0, 160, 90, 'Идея', 20, '#e6f0ff', '#112233', 'left'],
   ['ellipse', 'b', 330, 0, 160, 90, 'План', 20, null, null, null],

@@ -16,6 +16,7 @@ const due = `SELECT *, CASE WHEN lastAt=at THEN tries ELSE 0 END AS attempts FRO
     json_extract(delivery,'$.at') AS lastAt, json_extract(delivery,'$.attempt') AS tries,
     json_extract(delivery,'$.retry') AS retry
   FROM task_cards WHERE ${active}
+    AND json_extract(details,'$.reminder.at') > json_extract(details,'$.created')
 ) WHERE at<=:now AND (lastAt IS NOT at OR retry<=:now) ORDER BY at,owner,id LIMIT 5`;
 
 function failure(error: unknown, attempt: number) {

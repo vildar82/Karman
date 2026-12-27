@@ -1,5 +1,5 @@
 import { newFields, retention } from '../../trial/backend/lib/taskModel';
-import { hasElement, prepare, publicCard, sourceOf, summary, visible } from '../../trial/backend/lib/taskModel';
+import { hasElement, planChange, publicCard, sourceOf, summary, visible } from '../../trial/backend/lib/taskModel';
 import type { Mutation, Result, StoredCard, TaskApi, TrashItem } from '../../trial/backend/lib/taskModel';
 import type { NotesApi } from '../notes/api';
 
@@ -15,8 +15,9 @@ export function browserTasks(storage: Storage, notes: NotesApi): TaskApi {
   function change(input: Mutation): Result {
     const all = purgeCards(storage);
     const current = all.find(item => item.id === input.id);
-    const next = prepare(input, current, Date.now());
-    if ('ok' in next) return next.ok && next.card ? { ...next, card: visible(next.card, refs()) } : next;
+    const plan = planChange(input, current, Date.now());
+    if ('ok' in plan) return plan.ok && plan.card ? { ...plan, card: visible(plan.card, refs()) } : plan;
+    const { card: next, following } = plan;
     const source = sourceOf(input);
     if (source) {
       const note = source.key.startsWith('note:') && notes.get(source.key.slice(5));
@@ -29,7 +30,10 @@ export function browserTasks(storage: Storage, notes: NotesApi): TaskApi {
     if (next.status === 'doing' && others.filter(item => !item.deleted && item.status === 'doing').length >= 2) {
       return { ok: false, error: 'limit' };
     }
-    if (!current) next.number = all.reduce((max, item) => Math.max(max, item.number), 0) + 1;
+    if (!current || following) {
+      (following ?? next).number = all.reduce((max, item) => Math.max(max, item.number), 0) + 1;
+    }
+    if (following) others.push(following);
     const saved = visible(next, refs());
     storage.setItem(taskKey, JSON.stringify([...others, next]));
     return { ok: true, card: publicCard(saved) };
@@ -80,6 +84,8 @@ function purgeCards(storage: Storage, retained?: Set<string>) {
     changed = true;
     delete item.dueAt;
     delete item.reminder;
+    delete item.repeat;
+    delete item.nextId;
     Object.assign(item, newFields(), { links: [], history: [], completed: null, operation: '',
       revision: item.revision + 1, deleted: true });
   }

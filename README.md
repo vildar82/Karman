@@ -16,7 +16,10 @@
 агент создаст заметку или добавит редактируемые фигуры и стрелки под рисунком в существующей заметке.
 См. [пример и ограничения](skills/karman-personal/references/drawing.md).
 
-[skill]: https://github.com/vildar82/Karman/tree/c66d291295c9e3416e4f4ad7709558fd87eba64f/skills/karman-personal
+Через агента можно назначить срок, задать или остановить повтор и подтвердить завершение задачи.
+Напоминания включаются в [карточке задачи](trial/README.md#сроки-и-напоминания).
+
+[skill]: https://github.com/vildar82/Karman/tree/42b3c17c446a7adaf77fdce7696b36b23e01496b/skills/karman-personal
 
 ## Локальный запуск
 

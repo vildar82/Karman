@@ -1,6 +1,6 @@
 import { api } from 'sdk';
 
-const skill = 'https://github.com/vildar82/Karman/tree/c66d291295c9e3416e4f4ad7709558fd87eba64f/skills/karman-personal';
+const skill = 'https://github.com/vildar82/Karman/tree/42b3c17c446a7adaf77fdce7696b36b23e01496b/skills/karman-personal';
 
 export function connectButton(ru: boolean) {
   return { text: ru ? 'Подключить AI-агента' : 'Connect an AI agent', callback_data: 'connect' };

@@ -15,7 +15,7 @@ const labels = {
     quota: 'Для копий не хватает места. Общий лимит с восстановлением — 6 МиБ вложений с учётом кодирования.',
     large: 'Этот снимок больше 16 МиБ. Восстановление доступно только из облака.',
     info: 'Создадим копии со связями. Задачи получат новые номера, из «В работе» перейдут во «Входящие».',
-    safe: 'Копии сохранят сроки без напоминаний. Текущие записи не изменятся. Повтор не создаст дубликатов.',
+    safe: 'Копии сохранят сроки без напоминаний и повторов. Текущие записи не изменятся. Дубликатов не будет.',
     restore: 'Восстановить копиями', confirm: 'Подтвердить восстановление', done: 'Копии восстановлены',
     replay: 'Снимок уже восстановлен', export: 'Скачать JSON', raw: 'Показать файл как текст',
     private: 'Файл не зашифрован. Храните его в безопасном месте. Загружайте только свои файлы до 16 МиБ.',
@@ -32,7 +32,7 @@ const labels = {
     quota: 'Not enough space for copies. The limit including restored attachments is 6 MiB with encoding.',
     large: 'This snapshot exceeds 16 MiB. Only cloud restore is available.',
     info: 'This creates linked copies. Tasks get new numbers. In-progress tasks move to Inbox.',
-    safe: 'Copies keep deadlines without reminders. Current records stay unchanged. Retries create no extra copies.',
+    safe: 'Copies keep deadlines without reminders or repeats. Current records stay unchanged. Retries are safe.',
     restore: 'Restore copies', confirm: 'Confirm restore', done: 'Copies restored',
     replay: 'Already restored', export: 'Download JSON', raw: 'Show file as text',
     private: 'The file is unencrypted. Store it securely. Only load your own files up to 16 MiB.',
@@ -210,7 +210,7 @@ export function Backups({ language, disabled, call, refresh }: {
           <h3>{common.preview} · {date(preview.data.created)}</h3>
           <p>{common.noteCount} · {preview.data.notes.length}　{common.tasks} · {preview.data.tasks.length}　
             {t.links} · {preview.data.tasks.reduce((sum, task) => sum + task.links.length, 0)}</p>
-          {preview.data.version === 3 && <p>{t.files} · {[...preview.data.tasks, ...preview.data.notes]
+          {preview.data.version >= 3 && <p>{t.files} · {[...preview.data.tasks, ...preview.data.notes]
             .reduce((sum, entry) => sum + (entry.files?.length ?? 0), 0)}</p>}
           <p>{t.info} {t.safe}</p>
           {!done && <div className="task-actions">

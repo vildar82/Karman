@@ -1,3 +1,5 @@
+import { minute, nextOccurrence, validRepeat, type Repeat } from './recurrence.js';
+
 export const retention = 30 * 24 * 60 * 60 * 1000;
 export type TrashItem = {
   kind: 'first' | 'note' | 'task';
@@ -18,6 +20,7 @@ export type Source = { key: string; revision: number; element?: string };
 export type Link = { key: string; revision: number; element?: string };
 export type Schedule = {
   dueAt?: number | null;
+  repeat?: Repeat | null;
   reminder?: { at: number; language: 'ru' | 'en' } | null;
 };
 export type Fields = Schedule & {
@@ -29,6 +32,7 @@ export type Fields = Schedule & {
   milestones: Milestone[];
 };
 export type Card = Fields & {
+  nextId?: string;
   delivery?: 'sent' | 'retry' | 'failed' | 'unknown';
   id: string;
   number: number;
@@ -41,7 +45,7 @@ export type Card = Fields & {
 };
 export type StoredCard = Card & { operation: string; deleted: boolean | number };
 export type Summary = Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' |
-  'revision' | 'updated' | 'dueAt'>;
+  'revision' | 'updated' | 'dueAt' | 'repeat'>;
 export type Board = { tasks: Summary[]; notes: NoteRef[] };
 type Existing = { id: string; revision: number; operation: string };
 export type Mutation =
@@ -67,6 +71,21 @@ export function newFields(): Fields {
   return { title: '', description: '', project: '', status: 'inbox', milestones: [], proof: '' };
 }
 
+// Both agent clients accept partial edits. Reminder consent stays with the Mini App.
+export function agentFields(card: Fields, patch: Partial<Fields>): Fields | undefined {
+  const { title, description, status, project, milestones, proof, dueAt, repeat } = card;
+  const fields = { title, description, status, project, milestones, proof, dueAt, repeat };
+  if (!patch || !Object.keys(patch).length || Object.keys(patch).some(k => !Object.hasOwn(fields, k))) return;
+  if (patch.status === 'archive' && (typeof patch.proof !== 'string' || !patch.proof.trim())) return;
+  if (patch.dueAt !== undefined && patch.dueAt !== dueAt) {
+    if (card.reminder) return;
+    if (repeat && patch.repeat === undefined) {
+      fields.repeat = patch.dueAt ? { ...repeat, monthDay: undefined, nextAt: undefined } : null;
+    }
+  }
+  return { ...fields, ...patch };
+}
+
 export function isId(id: unknown): id is string {
   return typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 }
@@ -88,12 +107,9 @@ function validMilestones(values: Milestone[]) {
   return Array.isArray(values) && values.length <= milestones.length && values.every(m => milestones.includes(m));
 }
 
-function minute(value: number) {
-  return Number.isSafeInteger(value) && value > 0 && value < 253402300800000 && value % 60000 === 0;
-}
-
-export function validSchedule({ dueAt, reminder }: Schedule) {
+export function validSchedule({ dueAt, reminder, repeat }: Schedule) {
   if (dueAt != null && !minute(dueAt)) return false;
+  if (repeat != null && (!dueAt || !validRepeat(repeat) || (repeat.nextAt && repeat.nextAt <= dueAt))) return false;
   return reminder == null || (!!dueAt && minute(reminder.at) && reminder.at <= dueAt &&
     (reminder.language === 'ru' || reminder.language === 'en') && Object.keys(reminder).length === 2);
 }
@@ -102,7 +118,8 @@ export function validSchedule({ dueAt, reminder }: Schedule) {
 function schedule(input: Schedule, current?: StoredCard): Schedule {
   const dueAt = input.dueAt === undefined ? current?.dueAt : input.dueAt;
   const reminder = input.reminder === undefined && dueAt === current?.dueAt ? current?.reminder : input.reminder;
-  return { dueAt: dueAt ?? undefined, reminder: reminder ?? undefined };
+  const repeat = input.repeat === undefined ? current?.repeat : input.repeat;
+  return { dueAt: dueAt ?? undefined, reminder: reminder ?? undefined, repeat: repeat ?? undefined };
 }
 
 export function validMutation(input: Mutation): boolean {
@@ -129,7 +146,7 @@ export function validMutation(input: Mutation): boolean {
 
 export function summary(card: Card): Summary {
   const { id, title, project, number, status, updated, revision, links } = card;
-  return { id, number, title, project, status, updated, revision, links, dueAt: card.dueAt };
+  return { id, number, title, project, status, updated, revision, links, dueAt: card.dueAt, repeat: card.repeat };
 }
 
 export function visible<T extends Pick<Card, 'links'>>(card: T, notes: NoteRef[]): T {
@@ -140,6 +157,7 @@ export function visible<T extends Pick<Card, 'links'>>(card: T, notes: NoteRef[]
 export function publicCard({ operation, deleted, ...card }: StoredCard): Card | null {
   if (card.dueAt == null) delete card.dueAt;
   if (card.reminder == null) delete card.reminder;
+  if (card.repeat == null) delete card.repeat;
   return deleted ? null : card;
 }
 
@@ -199,8 +217,14 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
   }
   const { title, project, description, status, proof, milestones } = input.fields;
   const dates = schedule(input.fields, current);
+  if (current.repeat && input.fields.repeat === undefined && dates.dueAt !== current.dueAt) {
+    return { ok: false, error: 'conflict' };
+  }
+  if (dates.repeat && (current.status === 'archive' || current.nextId || !validSchedule(dates))) {
+    return { ok: false, error: 'invalid' };
+  }
   if (dates.reminder && dates.reminder.at !== current.reminder?.at &&
-      (dates.reminder.at <= now || status === 'archive')) return { ok: false, error: 'invalid' };
+      (dates.reminder.at <= now || (status === 'archive' && !dates.repeat))) return { ok: false, error: 'invalid' };
   if (current.status === 'archive' && status !== 'archive' && dates.reminder && dates.reminder.at <= now) {
     dates.reminder = undefined;
   }
@@ -211,4 +235,23 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
     completed, milestones: [...new Set(milestones)],
     history: record ? [...current.history, { at: next.updated, proof: proof.trim() }] : current.history,
   };
+}
+
+// Only a fresh completion consumes the rule. Retries, trash and archive edits never schedule work.
+export function planChange(input: Mutation, current: StoredCard | undefined, now: number):
+    Result | { card: StoredCard; following?: StoredCard } {
+  const card = prepare(input, current, now);
+  if ('ok' in card) return card;
+  if (input.action !== 'edit' || card.status !== 'archive' || !card.repeat) return { card };
+  const occurrence = nextOccurrence(card.dueAt!, card.repeat, now);
+  if (!occurrence) return { ok: false, error: 'invalid' };
+  const id = crypto.randomUUID();
+  const { title, project, description, links, reminder } = card;
+  const following: StoredCard = {
+    ...newFields(), ...occurrence, id, operation: id, number: 0, title, project, description,
+    links: links.map(link => ({ ...link, revision: 1 })),
+    created: now, updated: card.updated, deleted: false, completed: null, revision: 1, history: [],
+    reminder: reminder && { ...reminder, at: occurrence.dueAt - (card.dueAt! - reminder.at) },
+  };
+  return { card: { ...card, nextId: id, repeat: undefined, reminder: undefined }, following };
 }

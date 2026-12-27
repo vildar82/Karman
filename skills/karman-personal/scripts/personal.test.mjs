@@ -24,6 +24,10 @@ function simulate(mode, args = [], command = { op: 'notes', query: 'test' }) {
         if (process.env.MODE === 'draw') {
           if (command.op !== 'draw' || !body.protect_content || body.text.length > 4096 || drawing) process.exit(5);
           drawing = {key:command.key ?? 'note:' + command.request, revision:command.revision + 1, items:command.items};
+        } else if (process.env.MODE === 'repeat') {
+          const { fields } = command;
+          if (command.op !== 'task-edit' || command.revision !== 2 || fields.dueAt !== 1956902400000 ||
+            fields.repeat.zone !== 'Europe/Berlin' || fields.repeat.weekdays.join() !== '1,3') process.exit(5);
         } else if (command.op !== (ping ? 'ping' : 'notes')) throw Error();
         if (process.env.MODE === 'disabled') {
           return {ok:false,json:async()=>({ok:false,description:'Bad Request: BOT_TO_BOT_DISABLED private-detail'})};
@@ -48,7 +52,8 @@ function simulate(mode, args = [], command = { op: 'notes', query: 'test' }) {
         }
         else if (body.offset || !request) { result = []; request = null; }
         else {
-          const page = process.env.MODE === 'ping' ? {connected:true} : offset ? {part:'2]',next:null} : {part:'[1,',next:3};
+          const page = process.env.MODE === 'repeat' ? {revision:3} :
+            process.env.MODE === 'ping' ? {connected:true} : offset ? {part:'2]',next:null} : {part:'[1,',next:3};
           result = [{update_id:2,message:{chat:{id,type:'private'},from:{id,is_bot:true},
             text:'K1 '+request+' '+JSON.stringify(drawing ?? page)}}];
         }
@@ -145,6 +150,16 @@ test('ping verifies access without requesting records', () => {
 
 test('writes require an explicit switch', () => {
   assert.match(simulate('write', [], {op:'task-create'}).stderr, /missing --write/);
+});
+
+test('only write mode passes the exact deadline and repeat rule to the personal bot', () => {
+  const command = { op: 'task-edit', id: randomUUID(), revision: 2, fields: { dueAt: 1956902400000,
+    repeat: { unit: 'week', interval: 2, weekdays: [1, 3], zone: 'Europe/Berlin' } } };
+  assert.match(simulate('repeat', [], command).stderr, /missing --write/);
+  assert.match(simulate('repeat', ['--keep-queue'], command).stderr, /Use --keep-queue alone/);
+  const result = simulate('repeat', ['--write'], command);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { revision: 3 });
 });
 
 test('diagnostic search ignores stale and forwarded replies without acknowledging any updates', () => {

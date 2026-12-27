@@ -111,6 +111,39 @@ it('restores a portable file into an empty database, including archive history a
   });
 });
 
+it('restores series as independent copies with deadlines, files and history but no live schedule', async () => {
+  const db = database();
+  const id = crypto.randomUUID();
+  const dueAt = Date.UTC(2035, 5, 1);
+  const repeat = { unit: 'week', interval: 1, zone: 'Asia/Tbilisi' } as const;
+  await tasks(db, 1, { action: 'create', id, title: 'Check', dueAt, repeat, reminder: { at: dueAt, language: 'ru' } });
+  const files = [{ id: crypto.randomUUID(), name: 'test.txt', type: 'text/plain', size: 3, data: 'YWJj' }];
+  await db.run('UPDATE task_cards SET files=:files WHERE owner=1', { ':files': JSON.stringify(files) });
+  const complete = { action: 'edit', id, revision: 1, operation: crypto.randomUUID(),
+    fields: { ...newFields(), title: 'Check', status: 'archive', proof: 'Checked' } } as const;
+  await tasks(db, 1, complete);
+  const { restore, page } = await manual(db);
+  const data = await decode(page.part, page.digest);
+  expect(data.version).toBe(4);
+  expect(data.tasks[0].files).toEqual(files);
+  expect(data.tasks[1].files).toBeUndefined();
+  expect(JSON.parse(data.tasks[1].details).repeat).toEqual(repeat);
+  await backups(db, 1, restore);
+  expect(await backups(db, 1, restore)).toMatchObject({ replay: true });
+  const board = await tasks(db, 1, { action: 'board' }) as Board;
+  const copies = board.tasks.filter(t => t.number > 2);
+  expect(copies).toHaveLength(2);
+  for (const copy of copies) {
+    const task = await tasks(db, 1, { action: 'read', id: copy.id }) as Card;
+    expect(task.dueAt).toBe(copy.status === 'archive' ? dueAt : dueAt + 7 * 86400000);
+    expect(task.reminder ?? task.repeat ?? task.nextId).toBeUndefined();
+    if (task.status === 'archive') expect(task.history[0].proof).toBe('Checked');
+    const result = await tasks(db, 1, { ...complete, id: copy.id, operation: crypto.randomUUID() });
+    expect(result).toMatchObject({ ok: true });
+  }
+  expect((await tasks(db, 1, { action: 'board' }) as Board).tasks).toHaveLength(4);
+});
+
 it('rejects tampered, ambiguous or dangling data before restoring anything', async () => {
   const db = await seed();
   const { page, restore } = await manual(db);

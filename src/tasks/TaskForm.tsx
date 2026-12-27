@@ -2,12 +2,12 @@ import { milestones, sections } from '../../trial/backend/lib/taskModel';
 import type { Card, Fields, Section } from '../../trial/backend/lib/taskModel';
 import type { Language } from '../i18n';
 import { Markdown } from './Markdown';
-import { Deadline, ScheduleEditor } from './Deadline';
+import { Deadline, RepeatSettings, ScheduleEditor } from './Deadline';
 import { taskLabels } from './labels';
 
 export function fieldsOf(card: Card): Fields {
-  const { title, project, status, description, proof, milestones, dueAt, reminder } = card;
-  return { title, project, status, description, proof, milestones, dueAt, reminder };
+  const { title, project, status, description, proof, milestones, dueAt, reminder, repeat } = card;
+  return { title, project, status, description, proof, milestones, dueAt, reminder, repeat };
 }
 
 export function TaskForm({ editing, language, card, fields, update, origin, fragment, submit, now, telegram }: {
@@ -26,7 +26,7 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
   const state = fields.reminder?.at === card?.reminder?.at ? card?.delivery : undefined;
   const reminder = fields.reminder && <p className="notice">
-    {fields.status === 'archive' ? t.paused : <>
+    {fields.status === 'archive' ? t.paused : card && fields.reminder.at <= card.created ? t.missed : <>
       {t.remind} · {date.format(fields.reminder.at)}
       {state && ' · ' + ({ retry: t.retrying, sent: t.sent, failed: t.rejected, unknown: t.unknown })[state]}
     </>}
@@ -37,6 +37,7 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
     {!editing ? <article className="task-reading">
       <h1>{fields.title.trim() || t.blank}</h1>
       <Deadline task={fields} language={language} now={now} />
+      <RepeatSettings fields={fields} language={language} now={now} />
       {reminder}
       {fields.description.trim() ? <Markdown source={fields.description} />
         : <p className="notice">{t.noDescription}</p>}
@@ -61,7 +62,7 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
         {card && <label>{t.status}
           <select className="task-input" value={fields.status} onChange={e => {
             const status = e.target.value as Section;
-            if (status === 'archive' && fields.reminder?.at !== card.reminder?.at) {
+            if (status === 'archive' && !fields.repeat && fields.reminder?.at !== card.reminder?.at) {
               update({ ...fields, status, reminder: null });
             } else update({ ...fields, status });
           }}>
@@ -70,6 +71,8 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
         </label>}
       </div>
       <ScheduleEditor fields={fields} update={update} language={language} telegram={telegram} />
+      {!card?.nextId && card?.status !== 'archive' &&
+        <RepeatSettings fields={fields} update={update} language={language} now={now} />}
       {reminder}
       <label>{t.description}
         <textarea className="task-input" rows={12} maxLength={16000} value={fields.description}

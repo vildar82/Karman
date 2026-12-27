@@ -75,6 +75,70 @@ async function save(api: TaskApi, input: Mutation) {
 
 for (const factory of [browser, sqlite]) {
   describe(factory.name, () => {
+    it('preserves a rule on old edits and rejects stale changes to a recurring deadline', async () => {
+      const { api } = await factory();
+      const dueAt = Date.UTC(2034, 0, 10, 6);
+      const repeat = { unit: 'day', interval: 3, zone: 'UTC' } as const;
+      const first = await save(api, { ...create('Check'), dueAt, repeat });
+      const updated = await save(api, edit(first, { title: 'Edited', dueAt }));
+      expect(updated.repeat).toEqual(repeat);
+      expect(await api.change(edit(updated, { dueAt: null }))).toMatchObject({ error: 'conflict' });
+      const moved = dueAt + 3600000;
+      const done = await save(api, edit(updated, { status: 'archive', proof: 'Done', repeat,
+        dueAt: moved, reminder: { at: moved - 900000, language: 'en' } }));
+      const next = moved + 3 * 86400000;
+      expect(await api.read(done.nextId!)).toMatchObject({ dueAt: next, reminder: { at: next - 900000 } });
+      expect(await api.change(edit(updated, { status: 'archive', proof: 'Late' }))).toMatchObject({
+        error: 'conflict',
+      });
+      expect((await api.board()).tasks).toHaveLength(2);
+    });
+
+    it('never resurrects a deleted successor via retries, archive edits, reopening or trash restoration', async () => {
+      const { api } = await factory();
+      const dueAt = Date.UTC(2032, 0, 1);
+      const repeat = { unit: 'day', interval: 1, zone: 'UTC' } as const;
+      const first = await save(api, { ...create('Review'), dueAt, repeat });
+      const done = edit(first, { status: 'archive', proof: 'Done' });
+      const archived = await save(api, done);
+      const child = archived.nextId!;
+      expect(await api.change({ action: 'delete', id: child, operation: uuid(), revision: 1 })).toMatchObject({
+        ok: true,
+      });
+      expect(await api.change(done)).toMatchObject({ ok: true, replay: true, card: { nextId: child } });
+      const updated = await save(api, edit(archived, { status: 'archive', proof: 'More' }));
+      await api.change({ action: 'delete', id: first.id, operation: uuid(), revision: updated.revision });
+      const restored = await save(api, { action: 'restore', id: first.id, operation: uuid(), revision: 4 });
+      const open = await save(api, edit(restored, { status: 'next' }));
+      expect((await api.change(edit(open, { dueAt, repeat, status: 'archive', proof: 'Again' }))).ok).toBe(false);
+      const last = await save(api, edit(open, { status: 'archive', proof: 'Again' }));
+      expect(last.history).toHaveLength(3);
+      expect(await api.read(child)).toBeNull();
+      expect((await api.board()).tasks).toHaveLength(1);
+    });
+
+    it('archives once across concurrent editors, retaining month end, links and reminder lead', async () => {
+      const { api, reopen } = await factory();
+      const [source] = (await api.board()).notes;
+      const dueAt = Date.UTC(2032, 0, 31, 7);
+      const repeat = { unit: 'month', interval: 1, zone: 'Asia/Tbilisi' } as const;
+      const reminder = { at: dueAt - 3600000, language: 'ru' as const };
+      const first = await save(api, { ...create('Review', source), dueAt, reminder, repeat });
+      const done = edit(first, { project: 'P', description: 'D', status: 'archive', proof: 'Done',
+        milestones: ['accepted'] });
+      const results = await Promise.all([api.change(done), reopen().change({ ...done, operation: uuid() })]);
+      expect(results.filter(r => !r.ok)).toEqual([{ ok: false, error: 'conflict' }]);
+      const archived = (await api.read(first.id))!;
+      expect(archived.history).toHaveLength(1);
+      expect((await api.board()).tasks).toHaveLength(2);
+      const second = (await api.read(archived.nextId!))!;
+      expect(second).toMatchObject({ title: 'Review', number: 2, status: 'inbox', proof: '', history: [],
+        milestones: [], project: 'P', description: 'D', revision: 1, links: first.links, repeat,
+        dueAt: Date.UTC(2032, 1, 29, 7), reminder: { at: Date.UTC(2032, 1, 29, 6), language: 'ru' } });
+      const march = await save(api, edit(second, { status: 'archive', proof: 'OK' }));
+      expect((await api.read(march.nextId!))!.dueAt).toBe(Date.UTC(2032, 2, 31, 7));
+    });
+
     it('preserves dates through legacy edits and only clears reminders on explicit changes', async () => {
       const { api, reopen } = await factory();
       const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
