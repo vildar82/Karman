@@ -3,6 +3,8 @@ import type { Database } from './backend/lib/note.js';
 
 export function database(seed = false): Database {
   const sql = new DatabaseSync(':memory:');
+  sql.exec(`CREATE TABLE snapshots(owner INTEGER NOT NULL, id TEXT NOT NULL, created INTEGER NOT NULL,
+    digest TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,id))`);
   sql.exec('CREATE TABLE trial_notes(owner INTEGER PRIMARY KEY, id TEXT, revision INTEGER, content TEXT)');
   if (seed) {
     sql.exec(`INSERT INTO trial_notes VALUES (7,'sketch',6,'{"version":1,"elements":[{"id":"stroke"}]}')`);

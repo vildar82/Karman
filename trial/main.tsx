@@ -14,6 +14,8 @@ import { useCanvasTasks } from '../src/tasks/canvas';
 import type { Board, Card, Result, TaskApi, TaskRequest } from './backend/lib/taskModel';
 import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
+import { Backups } from './Backups';
+import type { BackupRequest } from './backend/lib/archive';
 import type { Note, Status } from './saves';
 
 type Entry = { id: string; title: string | null; legacy: number; revision: number };
@@ -28,7 +30,8 @@ type WebApp = {
   disableVerticalSwipes?(): void;
   initDataUnsafe?: { user?: { language_code?: string } };
   Serverless?: {
-    call(name: string, input: Request | TaskRequest, done: (error: unknown, result: unknown) => void): void;
+    call(name: string, input: Request | TaskRequest | BackupRequest,
+      done: (error: unknown, result: unknown) => void): void;
   };
 };
 const app = (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram?.WebApp;
@@ -50,7 +53,7 @@ const labels = language === 'ru' ? {
   title: 'Title', copyTitle: 'Copy',
 };
 
-function call(input: Request | TaskRequest, endpoint = 'note'): Promise<unknown> {
+function call(input: Request | TaskRequest | BackupRequest, endpoint = 'note'): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (!app?.Serverless) return reject(Error('SDK unavailable'));
     const timeout = setTimeout(() => reject(Error('Timeout')), 15000);
@@ -288,6 +291,8 @@ function Karman() {
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
     taskButton={<>
       <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft} />
+      <Backups language={language} disabled={busy} call={input => call(input, 'backups')}
+        refresh={() => search(query)} />
       <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => { undo.clear(); search(query); }}
         list={() => call({ action: 'trash' }) as Promise<TrashItem[]>}
         restoreNote={restoreNote} />

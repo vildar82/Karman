@@ -7,6 +7,14 @@ export const managedBots = table('managed_bots', {
   disputed: integer('disputed').notNull(),
 });
 
+export const snapshots = table('snapshots', {
+  owner: integer('owner').notNull(),
+  id: text('id').notNull(),
+  created: integer('created').notNull(),
+  digest: text('digest').notNull(),
+  payload: text('payload').notNull(),
+}, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
+
 export const trialNotes = table('trial_notes', {
   owner: integer('owner').primaryKey(),
   id: text('id').notNull(),
