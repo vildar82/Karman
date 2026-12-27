@@ -177,20 +177,22 @@ export function Attachments(props: Props) {
           </div>
         </>}
         {files && !preview && !largePhoto && <>
-          <p>{t.hint}</p>
-          {files.length >= fileLimit ? <p>{t.full}</p> :
-            <button className="primary" disabled={busy} onClick={() => picker.current!.click()}>+ {t.add}</button>}
-          <input hidden ref={picker} type="file" accept="image/png,image/jpeg,text/plain,application/pdf,.txt,.pdf"
-            onChange={event => {
-              const input = event.target.files?.[0];
-              event.target.value = '';
-              if (!input) return;
-              if (input.size > byteLimit && input.size <= 16 * 1024 * 1024 &&
-                  format(input.name)?.startsWith('image/')) {
-                clear();
-                setLargePhoto(input);
-              } else add(input);
-            }} />
+          {!target.access && <>
+            <p>{t.hint}</p>
+            {files.length >= fileLimit ? <p>{t.full}</p> :
+              <button className="primary" disabled={busy} onClick={() => picker.current!.click()}>+ {t.add}</button>}
+            <input hidden ref={picker} type="file" accept="image/png,image/jpeg,text/plain,application/pdf,.txt,.pdf"
+              onChange={event => {
+                const input = event.target.files?.[0];
+                event.target.value = '';
+                if (!input) return;
+                if (input.size > byteLimit && input.size <= 16 * 1024 * 1024 &&
+                    format(input.name)?.startsWith('image/')) {
+                  clear();
+                  setLargePhoto(input);
+                } else add(input);
+              }} />
+          </>}
           {!files.length && <p>{t.empty}</p>}
           {files.map(file => <button key={file.id} className="file-row" disabled={busy} onClick={() => open(file)}>
             <span className="file-icon">{file.type.startsWith('image/')
@@ -204,7 +206,7 @@ export function Attachments(props: Props) {
           {preview.file.type.startsWith('image/') &&
             <Photo file={preview.file} blob={preview.blob} call={call} target={target} />}
           {preview.text !== undefined && <pre>{preview.text}</pre>}
-          <p>{preview.file.type === 'application/pdf' ? t.pdf : t.fallback}</p>
+          {!target.access && <p>{preview.file.type === 'application/pdf' ? t.pdf : t.fallback}</p>}
           {confirm ? <>
             <strong>{confirm === 'send' ? t.confirm : t.removePrompt}</strong>
             <div className="task-actions">
@@ -217,8 +219,10 @@ export function Attachments(props: Props) {
             <button disabled={busy} className="primary" onClick={() => download(preview.file, preview.blob)}>
               {t.save}
             </button>
-            <button disabled={busy} onClick={() => setConfirm('send')}>{t.send}</button>
-            <button disabled={busy} className="danger" onClick={() => setConfirm('remove')}>{t.remove}</button>
+            {!target.access && <>
+              <button disabled={busy} onClick={() => setConfirm('send')}>{t.send}</button>
+              <button disabled={busy} className="danger" onClick={() => setConfirm('remove')}>{t.remove}</button>
+            </>}
           </div>}
         </>}
       </div>

@@ -17,13 +17,17 @@ import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
 import { Backups } from './Backups';
 import { Attachments } from './Attachments';
+import { ManageAccess, SharedInbox } from './Sharing';
+import { SharedTask } from './SharedTask';
+import { shareLabels } from './shareLabels';
+import type { SharedItem, ShareRequest, ShareResult } from './backend/lib/sharing';
 import type { FileRequest, FileResponse } from './backend/lib/attachments';
 import type { BackupRequest } from './backend/lib/archive';
 import type { Note, Status } from './saves';
 
 type Entry = { id: string; title: string | null; legacy: number; revision: number };
 type Theme = 'dark' | 'light';
-type Input = Request | TaskRequest | BackupRequest | FileRequest;
+type Input = Request | TaskRequest | BackupRequest | FileRequest | ShareRequest;
 type WebApp = {
   colorScheme: Theme;
   onEvent(event: 'themeChanged', handler: () => void): void;
@@ -44,6 +48,13 @@ const language = getLanguage(navigator.language, app?.initDataUnsafe?.user?.lang
 const text = messages[language];
 const start = app?.initDataUnsafe?.start_param ?? new URLSearchParams(location.search).get('tgWebAppStartParam');
 const target = start?.startsWith('task_') ? start.slice(5) : undefined;
+const invitation = start?.startsWith('share_') ? start.slice(6) : undefined;
+const share = shareLabels[language];
+if (invitation) {
+  const url = new URL(location.href);
+  url.searchParams.delete('tgWebAppStartParam');
+  history.replaceState(history.state, '', url);
+}
 
 async function allowReminder() {
   if (!app?.requestWriteAccess || app.initDataUnsafe?.user?.allows_write_to_pm) return true;
@@ -81,11 +92,16 @@ function call(input: Input, endpoint = 'note'): Promise<unknown> {
 }
 
 const fileCall = (input: FileRequest) => call(input, 'attachments') as Promise<FileResponse>;
+const shareCall = (input: ShareRequest) => call(input, 'sharing') as Promise<ShareResult>;
 
 function taskFiles(card: Card, changed: (revision: number) => void) {
-  return <Attachments key={card.id} language={language} title={'#' + card.number + ' · ' + card.title}
-    target={{ kind: 'task', id: card.id, revision: card.revision }} changed={changed}
-    call={fileCall} allowWrite={allowReminder} />;
+  const target = { kind: 'task', id: card.id, revision: card.revision } as const;
+  const title = '#' + card.number + ' · ' + card.title;
+  return <div className="task-actions record-actions" key={card.id}>
+    <Attachments language={language} title={title} target={target} changed={changed}
+      call={fileCall} allowWrite={allowReminder} />
+    <ManageAccess language={language} target={target} title={title} call={shareCall} />
+  </div>;
 }
 
 const taskApi: TaskApi = {
@@ -113,17 +129,29 @@ function signature(elements: readonly ExcalidrawElement[]) {
   return elements.map(e => e.id + ':' + e.versionNonce).join(',');
 }
 
-function Editor({ note, theme, back, reload, openLinked, anchor }: {
+function Editor({ note, theme, back, reload, openLinked, anchor, shared, inbox }: {
+  shared?: SharedItem; inbox?: () => void;
   openLinked: (key: string, element?: string) => Promise<boolean>; anchor?: string;
   note: Note; theme: Theme; back: () => void; reload: (current: Note) => void;
 }) {
   const [title, setTitle] = useState(note.title);
   const [status, setStatus] = useState<Status>(note.revision ? 'saved' : 'saving');
-  const [saves] = useState(() => createSaves(note, call, setStatus));
+  const [saves] = useState(() => createSaves(note, async input => {
+    // After an explicit conflict copy the new ID belongs to the recipient's own notebook.
+    if (!shared || !('content' in input) || input.id !== shared.id) return call(input);
+    const { kind, id, owner, handle } = shared;
+    const result = await shareCall({ action: 'saveNote', kind, id, owner, handle, title: input.title!,
+      revision: input.revision, content: input.content });
+    return { id, revision: result.revision, conflict: result.error === 'conflict',
+      revoked: result.error === 'unavailable', unsupported: result.error === 'invalid' };
+  }, setStatus));
   const [, refreshTarget] = useReducer(n => n + 1, 0);
   const [elements] = useState<readonly ExcalidrawElement[]>(() => JSON.parse(note.content).elements);
   const links = useCanvasTasks(elements, anchor);
   const current = saves.target();
+  const access = current.id === shared?.id ? shared : undefined;
+  const readOnly = access?.role === 'view';
+  const target = { kind: current.legacy ? 'first' : 'note', id: current.id, revision: current.revision } as const;
   const previous = useRef(signature(elements));
   const interacted = useRef(false);
 
@@ -139,6 +167,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
   }, [status]);
 
   function change(scene: readonly ExcalidrawElement[]) {
+    if (readOnly) return;
     const visible = scene.filter(e => !e.isDeleted);
     const next = signature(visible);
     if (next === previous.current) return;
@@ -154,24 +183,37 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
 
   return <div className="editor">
     <header className="editor-header">
-      <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>
-      <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
+      {access ? <>
+        <button disabled={status === 'saving'} onClick={() => {
+          if (status === 'saved' || window.confirm(share.discard)) inbox?.();
+        }}>{share.back}</button>
+        <small>{share[access.role]} · {share.owner} {access.owner}</small>
+        {status === 'saved' &&
+          <button onClick={() => reload(current)}>{taskLabels[language].reload}</button>}
+      </> : <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>}
+      <input aria-label={labels.title} readOnly={readOnly} maxLength={120} placeholder={text.untitledNote} value={title}
         onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />
       <Attachments key={current.id} language={language} title={title || text.untitledNote} disabled={status !== 'saved'}
-        target={{ kind: current.legacy ? 'first' : 'note', id: current.id, revision: current.revision }}
+        target={access ? { ...target, access } : target}
         call={fileCall} allowWrite={allowReminder}
         changed={revision => { saves.filesChanged(revision); refreshTarget(); }} />
-      <Tasks api={taskApi} language={language} disabled={status !== 'saved'} allowReminder={allowReminder}
+      {!access && <ManageAccess language={language} title={title || text.untitledNote} disabled={status !== 'saved'}
+        target={target} call={shareCall} />}
+      {!access && <Tasks api={taskApi} language={language} disabled={status !== 'saved'} allowReminder={allowReminder}
         attachments={taskFiles}
         openNote={openLinked} protect={protectDraft} current={{
           key: (current.legacy ? 'first:' : 'note:') + current.id, title, revision: current.revision,
           selection: links.selection, focus: links.focus,
-        }} />
-      <span role="status">{labels[status]}</span>
-      {status === 'failed' && <button onClick={saves.retry}>{text.retry}</button>}
-      {status === 'conflict' && <>
-        <button onClick={copy}>{labels.copy}</button>
-        <button onClick={() => { if (window.confirm(labels.discard)) reload(saves.target()); }}>{labels.reload}</button>
+        }} />}
+      {!readOnly && <span role="status">
+        {status === 'revoked' || status === 'unsupported' ? share[status] : labels[status]}
+      </span>}
+      {(status === 'failed' || status === 'unsupported') && <button onClick={saves.retry}>{text.retry}</button>}
+      {(status === 'conflict' || status === 'revoked') && <>
+        <button onClick={copy}>{access ? share.local : labels.copy}</button>
+        {status === 'conflict' && <button onClick={() => {
+          if (window.confirm(labels.discard)) reload(saves.target());
+        }}>{labels.reload}</button>}
       </>}
     </header>
     {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
@@ -179,6 +221,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
     <main className="canvas" onPointerDownCapture={() => { interacted.current = true; }}
       onKeyDownCapture={() => { interacted.current = true; }} onPasteCapture={() => { interacted.current = true; }}>
       <Excalidraw excalidrawAPI={links.setApi} theme={theme} langCode={language === 'ru' ? 'ru-RU' : 'en'}
+        viewModeEnabled={readOnly ? true : undefined} validateEmbeddable={access ? false : undefined}
         initialData={{ elements, scrollToContent: true }} onChange={change}
         UIOptions={{ tools: { image: false } }} />
     </main>
@@ -186,6 +229,10 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
 }
 
 function Karman() {
+  const [token, setToken] = useState(invitation);
+  const [inbox, setInbox] = useState(!!invitation);
+  const [shared, setShared] = useState<SharedItem>();
+  const [sharedTask, setSharedTask] = useState<Card>();
   const [initialTask, setInitialTask] = useState(isId(target) ? target : undefined);
   const [theme, setTheme] = useState<Theme>(app?.colorScheme ?? 'light');
   const [entries, setEntries] = useState<Entry[]>();
@@ -208,6 +255,9 @@ function Karman() {
     setTrashError('');
     setBusy(false);
     setEntries(undefined);
+    setInbox(false);
+    setShared(undefined);
+    setSharedTask(undefined);
     setAnchor(undefined);
     setNote(undefined);
     setError(false);
@@ -223,12 +273,42 @@ function Karman() {
     app?.expand();
     app?.disableVerticalSwipes?.();
     app?.onEvent?.('themeChanged', () => setTheme(app.colorScheme));
-    void list();
+    if (!invitation) void list();
   }, []);
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
-  if (!entries) return <main className="notes">{error
+  function showInbox() {
+    setInitialTask(undefined);
+    setError(false);
+    setShared(undefined);
+    setSharedTask(undefined);
+    setNote(undefined);
+    setToken(undefined);
+    setInbox(true);
+  }
+
+  function denied() {
+    showInbox();
+    setError(true);
+  }
+
+  function openShared(item: SharedItem, data: ShareResult) {
+    setInbox(false);
+    setShared(item);
+    setAnchor(undefined);
+    setError(false);
+    setSharedTask(data.task);
+    if (data.note) setNote({ ...data.note, title: data.note.title ?? labels.first, legacy: item.kind === 'first' });
+  }
+
+  if (inbox) return <SharedInbox language={language} call={shareCall} token={token} revoked={error}
+    consumed={() => setToken(undefined)} close={() => { setToken(undefined); void list(); }} open={openShared} />;
+
+  if (sharedTask && shared) return <SharedTask initial={sharedTask} access={shared} language={language}
+    call={shareCall} files={fileCall} tasks={taskApi} back={showInbox} denied={denied} protect={protectDraft} />;
+
+  if (!entries && !note) return <main className="notes">{error
     ? <><p role="alert">{labels.load}</p><button onClick={list}>{text.retry}</button></>
     : labels.loading}</main>;
 
@@ -289,10 +369,11 @@ function Karman() {
     setBusy(true);
     try {
       const legacy = Boolean(entry.legacy);
-      const row = await call({ action: legacy ? 'load' : 'open', id: entry.id }) as Note;
+      const row = await call(legacy ? { action: 'load', id: entry.id } : { action: 'open', id: entry.id }) as Note;
       const doc = JSON.parse(row.content);
       if (row.id !== entry.id || doc.version !== 1 || !Array.isArray(doc.elements)) throw Error('Invalid note');
       setAnchor(element);
+      setShared(undefined);
       setNote({ ...row, legacy, title: row.title ?? labels.first });
       return true;
     } catch { setError(true); return false; }
@@ -304,16 +385,30 @@ function Karman() {
     return open({ id, legacy: Number(kind === 'first') }, element);
   }
 
+  async function reload(current: Note) {
+    if (!shared || shared.id !== current.id) return open({ ...current, legacy: Number(current.legacy) });
+    setBusy(true);
+    setError(false);
+    const { kind, id, owner, handle } = shared;
+    try {
+      const data = await shareCall({ action: 'open', kind, id, owner, handle });
+      if (data.error === 'unavailable') return denied();
+      if (data.note?.id !== id) setError(true);
+      else openShared(shared, data);
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+
   if (note) return <>
-    {error && <p role="alert">{labels.load}</p>}
+    {error && <p role="alert">{shared ? share.unavailable : labels.load}</p>}
     <fieldset className="workspace" disabled={busy} inert={busy}>
       <Editor key={Number(note.legacy) + ':' + note.id + ':' + note.revision} note={note} theme={theme}
         back={list} openLinked={openLinked} anchor={anchor}
-        reload={current => open({ ...current, legacy: Number(current.legacy) })} />
+        reload={reload} shared={shared} inbox={showInbox} />
     </fieldset>
   </>;
 
-  const notes = entries.map(entry => ({
+  const notes = entries!.map(entry => ({
     entry,
     id: entry.legacy + ':' + entry.id,
     title: (entry.title ?? labels.first) || text.untitledNote,
@@ -323,6 +418,7 @@ function Karman() {
     taskButton={<>
       <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft}
         initialTask={initialTask} allowReminder={allowReminder} attachments={taskFiles} />
+      <button className="task-launch shared-launch" disabled={busy} onClick={showInbox}>{share.incoming}</button>
       <Backups language={language} disabled={busy} call={input => call(input, 'backups')}
         refresh={() => search(query)} />
       <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => { undo.clear(); search(query); }}
@@ -336,7 +432,7 @@ function Karman() {
       setError(false);
       setAnchor(undefined);
       setNote({ id: crypto.randomUUID(), revision: 0, legacy: false,
-        title: text.untitledNote + ' ' + (entries.length + 1), content: '{"version":1,"elements":[]}' });
+        title: text.untitledNote + ' ' + (entries!.length + 1), content: '{"version":1,"elements":[]}' });
     }} />;
 }
 

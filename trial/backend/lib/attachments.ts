@@ -3,8 +3,9 @@ import { byteLimit, bytes, fileLimit, format, partSize, storageLimit, storageUse
 import type { FileInfo, StoredFile } from './file.js';
 import type { Database } from './note.js';
 import { isId } from './taskModel.js';
+import { sharedScope, type Entry, type Access } from './sharedEntry.js';
 
-export type FileTarget = { kind: 'task' | 'first' | 'note'; id: string; revision: number };
+export type FileTarget = Entry & { revision: number; access?: Access };
 type Upload = { file: FileInfo; digest: string };
 export type FileRequest = FileTarget & (
   | { action: 'list' }
@@ -40,8 +41,11 @@ export async function attachments(db: Database, cache: UploadCache, deliver: Del
     typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)) return invalid;
 
   const table = kind === 'task' ? 'task_cards' : kind === 'first' ? 'trial_notes' : 'notes';
-  const where = `owner=:owner AND id=:id AND revision=:revision AND deleted ${kind === 'task' ? '=0' : 'IS NULL'}`;
-  const params = { ':owner': owner, ':id': id, ':revision': revision };
+  const shared = input.access && sharedScope(owner, input, input.access);
+  if ('access' in input && (!shared || (action !== 'list' && action !== 'read'))) return invalid;
+  const scope = shared?.where ?? `owner=:owner AND id=:id AND deleted ${kind === 'task' ? '=0' : 'IS NULL'}`;
+  const where = `${scope} AND revision=:revision`;
+  const params = { ':owner': owner, ':id': id, ':revision': revision, ...shared?.params };
   const touch = `revision=revision+1, updated=:now${kind === 'task' ? ", operation=''" : ''}`;
 
   if (action === 'list') {

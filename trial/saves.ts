@@ -1,7 +1,7 @@
 import type { Request } from './backend/lib/note';
 
 export type Note = { id: string; revision: number; content: string; title: string; legacy: boolean };
-export type Status = 'saved' | 'saving' | 'failed' | 'conflict';
+export type Status = 'saved' | 'saving' | 'failed' | 'conflict' | 'revoked' | 'unsupported';
 
 export function createSaves(initial: Note, send: (input: Request) => Promise<unknown>,
   report: (status: Status) => void) {
@@ -18,10 +18,15 @@ export function createSaves(initial: Note, send: (input: Request) => Promise<unk
     try {
       const { id, revision, content, title, legacy } = snapshot;
       const result = await send({ action: legacy ? 'updateFirst' : 'put', id, revision, content, title }) as
-        { conflict?: boolean; id?: string; revision?: number };
-      if (result.conflict) {
+        { conflict?: boolean; revoked?: boolean; unsupported?: boolean; id?: string; revision?: number };
+      if (result.unsupported) {
         paused = true;
-        report('conflict');
+        report('unsupported');
+        return;
+      }
+      if (result.conflict || result.revoked) {
+        paused = true;
+        report(result.revoked ? 'revoked' : 'conflict');
         return;
       }
       if (result.id !== id || result.revision !== revision + 1) throw Error('Invalid acknowledgement');

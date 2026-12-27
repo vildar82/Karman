@@ -106,6 +106,7 @@ test.each(['ru', 'en'])('suspected credentials stay out of storage and answers (
     'bot_token="test"', 'Authorization: Bearer synthetic', 'AbcD12$!xy', 'ghp_' + 'X'.repeat(36),
     'Проверить доступ\nhttps://example.org/?api_key=synthetic', '/agents ' + example,
     'https://user:synthetic@example.org', 'Passw0rd!', 'KARMAN_PERSONAL_TOKEN synthetic',
+    'Open https://t.me/karman_notes_bot?startapp=share_' + 'a'.repeat(64),
     'MySecret1234', 'Ключ API: тест', 'Пример\n' + 'a1b2'.repeat(8), 'password123', 'P@ssword!',
     'Проверить\nпароль — пример', 'KARMAN_PERSONAL_TOKEN\nsynthetic', 'токен бота: пример',
   ]) {
