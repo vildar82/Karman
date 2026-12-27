@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { note } from './backend/lib/note.js';
 import type { Request } from './backend/lib/note.js';
 import { tasks } from './backend/lib/tasks.js';
-import type { Board, TaskRequest } from './backend/lib/taskModel.js';
+import type { Board, Section, TaskRequest } from './backend/lib/taskModel.js';
 import { database, uploadCache } from './testDatabase.js';
 import { attachments, type FileRequest } from './backend/lib/attachments.js';
 import { taskButton } from './backend/lib/reminders.js';
@@ -21,7 +21,7 @@ async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
   }
   await note(db, 1, { action: 'put', revision: 0, id: 'drawing', title: 'Смета', content });
   await note(db, 2, { action: 'put', revision: 0, id: 'other', title: 'Чужая запись', content });
-  const remote = { dropResponse: false, writes: 0, owner: 1, deliveries: [] as number[] };
+  const remote = { dropResponse: false, failRead: false, writes: 0, owner: 1, deliveries: [] as number[] };
   const cache = uploadCache();
   type Input = TaskRequest | Request | BackupRequest | FileRequest;
   await page.exposeFunction('invoke', async (name: string, input: Input) => {
@@ -31,6 +31,7 @@ async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
     if (name === 'backups') return backups(db, remote.owner, input as BackupRequest);
     if (name === 'note') return note(db, remote.owner, input as Request);
     if (name !== 'tasks') throw Error('Unknown endpoint');
+    if (input.action === 'read' && remote.failRead) { remote.failRead = false; throw Error('Read failed'); }
     const result = await tasks(db, remote.owner, input as TaskRequest);
     if (input.action !== 'board' && input.action !== 'read') {
       remote.writes++;
@@ -45,7 +46,8 @@ async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
       return route.fulfill({ contentType: 'application/javascript', body: `
         window.Telegram = { WebApp: {
           ready() {}, expand() {}, colorScheme: 'dark',
-          initDataUnsafe: { user: { language_code: '${language}', id: 2 } },
+          initDataUnsafe: { start_param: sessionStorage.getItem('launch'),
+            user: { language_code: '${language}', id: 2 } },
           enableClosingConfirmation() { window.guarded = true; },
           disableClosingConfirmation() { window.guarded = false; },
           onEvent(event, callback) { window.light = () => { this.colorScheme = 'light'; callback(); }; },
@@ -217,6 +219,223 @@ test('a task button opens the exact card on mobile and handles a missing target'
   await page.goto(home + '?tgWebAppStartParam=task_' + crypto.randomUUID());
   await expect(dialog.getByRole('alert')).toContainText('no longer available');
   await expect(dialog.locator('.task-reading')).toHaveCount(0);
+});
+
+test('board moves check revisions and the global limit even with a project filter', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const { button, db, remote, board } = await setup(page, 'en');
+  const id = crypto.randomUUID();
+  for (const title of ['Oak', 'Pine', 'Birch']) {
+    await tasks(db, 1, { action: 'create', id: title === 'Oak' ? id : crypto.randomUUID(), title,
+      project: title === 'Oak' ? 'Garden' : 'Park', description: 'Check **size**' });
+  }
+  await button('Tasks').click();
+  await button('Board').click();
+  const doing = page.getByRole('region', { name: 'In progress', exact: true });
+  await page.getByText('Birch', { exact: true }).dragTo(doing);
+  await expect(doing).toContainText('Birch');
+  await page.getByRole('combobox', { name: 'Move · #2' }).selectOption('doing');
+  await expect(doing).toContainText('Pine');
+  await button('Filters').click();
+  await button('Garden').click();
+  await expect(doing).toContainText('No tasks');
+  await expect(page.getByText('In progress · 2/2')).toBeVisible();
+  const move = page.getByRole('combobox', { name: 'Move · #1' });
+  await expect(move.locator('option[value=doing]')).toBeDisabled();
+  await page.getByText('Oak', { exact: true }).dragTo(doing);
+  await expect(page.getByRole('alert')).toContainText('Two tasks');
+  await tasks(db, 1, { action: 'edit', id, revision: 1, operation: crypto.randomUUID(), fields: {
+    title: 'Oak updated', project: 'Garden', description: 'New', status: 'next', proof: '', milestones: [],
+  } });
+  await move.selectOption('waiting');
+  await expect(page.getByRole('alert')).toContainText('Refresh the board');
+  expect(remote.writes).toBe(2);
+  await button('Refresh').click();
+  await expect(page.getByText('Oak updated', { exact: true })).toBeVisible();
+  expect((await board()).tasks.find(task => task.id === id)?.status).toBe('next');
+});
+
+test('a move keeps unassigned tags neutral and retries the same revision after a lost reply', async ({ page }) => {
+  const { button, db, remote, dialog, board } = await setup(page);
+  await tasks(db, 1, { action: 'create', id: crypto.randomUUID(), title: 'Записать идею' });
+  await button('Задачи').click();
+  await button('Доска').click();
+  const marker = () => dialog.locator('.board-meta .project')
+    .evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+  const color = await marker();
+  remote.dropResponse = true;
+  await dialog.getByRole('combobox').selectOption('waiting');
+  await expect(dialog.getByRole('alert')).toContainText('Нет ответа');
+  await expect(button('Обновить')).toBeDisabled();
+  await expect(button('Список')).toBeDisabled();
+  await button('Повторить').click();
+  await expect(dialog.getByRole('region', { name: 'Ждёт' })).toContainText('Записать идею');
+  expect(await marker()).toBe(color);
+  expect((await board()).tasks).toMatchObject([{ revision: 2, status: 'waiting' }]);
+});
+
+test('board requires evidence and keeps one successor after a lost response', async ({ page }) => {
+  const { button, db, remote, board, dialog } = await setup(page);
+  const id = crypto.randomUUID();
+  const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
+  await tasks(db, 1, { action: 'create', id, title: 'Полить растения', dueAt,
+    repeat: { unit: 'day', interval: 1, zone: 'UTC' }, reminder: { at: dueAt, language: 'ru' } });
+  await button('Задачи').click();
+  await button('Доска').press('Enter');
+  const move = page.getByRole('combobox', { name: 'Переместить · #1' });
+  await move.focus();
+  await move.press('ArrowDown');
+  await expect(dialog.getByRole('region', { name: 'Следующее' })).toContainText('Ежедневно');
+  await expect(dialog.locator('.board-open')).toBeFocused();
+  await move.selectOption('archive');
+  await expect(button('Сохранить')).toBeDisabled();
+  const proof = page.getByLabel('Подтверждение результата');
+  await proof.fill('Готово');
+  await button('К задачам').click();
+  await expect(dialog.getByRole('alert')).toContainText('Отменить несохранённые');
+  await button('Отмена').click();
+  await expect(proof).toHaveValue('Готово');
+  expect(remote.writes).toBe(1);
+  remote.dropResponse = true;
+  await button('Сохранить').click();
+  await button('Повторить').click();
+  await expect(dialog.getByText('Готово', { exact: true })).toBeVisible();
+  await button('К задачам').click();
+  await expect(dialog.locator('.board-card')).toHaveCount(2);
+  const list = (await board()).tasks;
+  expect(list.find(t => t.id === id)?.status).toBe('archive');
+  const next = list.find(t => t.id !== id)!;
+  expect(await tasks(db, 1, { action: 'read', id: next.id })).toMatchObject({
+    status: 'inbox', reminder: { at: dueAt + 86400000 },
+  });
+});
+
+test.describe('touch board', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }, timezoneId: 'UTC' });
+
+  test('swipes columns, scrolls a long lane, returns to the card and follows a bot link once', async ({ page }) => {
+    const { button, db, remote, dialog } = await setup(page);
+    const now = Math.floor(Date.now() / 60000) * 60000;
+    const titles: Record<Section, [string, string, number?][]> = {
+      inbox: [
+        ['Сверить смету на освещение террасы и согласовать сроки доставки с подрядчиком', 'Дом'],
+        ['Подобрать светильники для террасы', 'Дом'], ['Обсудить план съёмки', 'Студия', 38],
+        ['Выбрать цвет стены', 'Дом', -1],
+      ],
+      next: [['Проверить макет на телефоне', 'Студия'], ['Подготовить интервью', 'Журнал'],
+        ['Собрать новый выпуск', 'Журнал', 4]],
+      doing: [['Собрать прототип навигации', 'Студия'], ['Заказать образцы плитки', 'Дом']],
+      waiting: [['Уточнить размеры проёма', 'Дом'], ['Получить отзыв редактора', 'Журнал'],
+        ['Проверить смету', 'Студия', 60]],
+      backlog: [['Спланировать поездку к озеру', 'Поездки'], ['Записаться на курс', 'Студия'],
+        ['Обновить подборку маршрутов', 'Поездки']],
+      archive: [['Напечатать фотографии', 'Поездки'], ['Проверить ссылки', 'Журнал'], ['Обновить палитру', 'Студия']],
+    };
+    let target = '';
+    async function seed(status: Section, title: string, project: string, hours?: number) {
+      const id = crypto.randomUUID();
+      const schedule = {
+        dueAt: hours ? now + hours * 3600000 : undefined,
+        repeat: hours === 4 ? { unit: 'week' as const, interval: 1, zone: 'UTC' } : undefined,
+      };
+      await tasks(db, 1, { action: 'create', id, title, project, ...schedule });
+      if (status !== 'inbox') await tasks(db, 1, { action: 'edit', id, revision: 1, operation: crypto.randomUUID(),
+        fields: { title, project, description: '', status, proof: status === 'archive' ? 'Готово' : '',
+          milestones: [], ...schedule } });
+      return id;
+    }
+    for (let i = 0; i < 44; i++) {
+      target = await seed('next', 'Проверить раздел ' + i, 'Журнал');
+      await seed('inbox', 'Образец ' + i, 'Дом');
+    }
+    await seed('inbox', 'ОченьДлинноеНазвание'.repeat(9), 'ДлинныйПроект'.repeat(7));
+    for (const section of Object.keys(titles) as Section[]) {
+      for (const [title, project, hours] of titles[section]) await seed(section, title, project, hours);
+    }
+    await button('Задачи').click();
+    await button('Доска').tap();
+    const track = dialog.locator('.task-board');
+    await expect(track.locator('.board-card')).toHaveCount(107);
+    const output = process.env.KARMAN_BOARD_PNG;
+    for (const theme of ['dark', 'light']) {
+      if (theme === 'light') await page.evaluate('window.light()');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      for (const width of [320, 390, 1500]) {
+        await page.setViewportSize({ width, height: width === 320 ? 660 : 880 });
+        await expect(dialog.locator('.board-column')).toHaveCount(6);
+        expect(await dialog.locator('.task-body, .task-bar, .board-lane, .board-tools')
+          .evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth))).toBe(true);
+        if (output) await page.screenshot({ path: output + '/board-' + width + '-' + theme + '.png' });
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const client = await page.context().newCDPSession(page);
+    async function swipe(dx: number, dy: number) {
+      for (let step = 0; step <= 10; step++) {
+        await client.send('Input.dispatchTouchEvent', { type: step ? 'touchMove' : 'touchStart',
+          touchPoints: [{ x: 300 + dx * step / 10, y: 610 + dy * step / 10 }] });
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    const lane = dialog.locator('[data-lane=next]');
+    const startX = await track.locator('.board-lane').first().evaluate(el => el.getBoundingClientRect().left);
+    await swipe(-240, 3);
+    await expect.poll(() => lane.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(startX, 0);
+    if (output) await page.screenshot({ path: output + '/after-swipe.png' });
+    await swipe(-3, -270);
+    await expect.poll(() => lane.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+    await lane.evaluate(el => { el.scrollTop = 980; });
+    const card = lane.getByRole('button').nth(10);
+    await card.scrollIntoViewIfNeeded();
+    const top = await lane.evaluate(el => el.scrollTop);
+    expect(top).toBeGreaterThan(0);
+    await card.tap();
+    await button('К задачам').tap();
+    await expect(card).toBeFocused();
+    await expect(card).toBeInViewport();
+    expect(await lane.evaluate(el => el.scrollTop)).toBeCloseTo(top, 0);
+    const start = new URL(taskButton(target, true).url).searchParams.get('startapp')!;
+    await page.evaluate(value => sessionStorage.setItem('launch', value), start);
+    await page.reload();
+    await expect(dialog.locator('h1')).toHaveText('Проверить раздел 43');
+    await button('К задачам').tap();
+    await expect(button('Доска')).toHaveAttribute('aria-pressed', 'true');
+    await expect(lane.getByText('Проверить раздел 43')).toBeInViewport();
+    await button('Обновить').tap();
+    await expect(lane).toBeVisible();
+    expect(remote.writes).toBe(0);
+    await button('Фильтры').tap();
+    await button('Следующее').tap();
+    await button('Журнал').tap();
+    await dialog.getByRole('searchbox').fill('выпуск');
+    await expect(track.locator('.board-open')).toHaveCount(1);
+    await expect(track.locator('.board-open')).toContainText('Еженедельно');
+    if (output) await page.screenshot({ path: output + '/filters.png' });
+    await button('Список').tap();
+    await expect(dialog.locator('.task-row')).toHaveCount(1);
+    await button('Доска').tap();
+    await expect(track.locator('.board-open')).toHaveCount(1);
+    await track.getByRole('combobox').selectOption('waiting');
+    await expect(track.locator('.board-open')).toHaveCount(0);
+    expect((await tasks(db, 1, { action: 'board' }) as Board).tasks[0].status).toBe('waiting');
+  });
+});
+
+test('refresh retries the linked task after a read failure and consumes the link once', async ({ page }) => {
+  const { button, dialog, db, remote } = await setup(page);
+  const id = crypto.randomUUID();
+  await tasks(db, 1, { action: 'create', id, title: 'Сверить размеры' });
+  remote.failRead = true;
+  const start = new URL(taskButton(id, true).url).searchParams.get('startapp');
+  await page.goto(home + '?tgWebAppStartParam=' + start);
+  await expect(dialog.getByRole('alert')).toContainText('Не удалось загрузить');
+  await dialog.locator('.task-bar').getByRole('button', { name: 'Обновить' }).click();
+  await expect(dialog.locator('h1')).toHaveText('Сверить размеры');
+  await button('К задачам').click();
+  await button('Обновить').click();
+  await expect(dialog.locator('.task-row')).toContainText('Сверить размеры');
+  expect(remote.writes).toBe(0);
 });
 
 test('editing existing text preserves unseen reminder fields even with the previous Mini App', async ({ page }) => {

@@ -1,5 +1,8 @@
 export const taskLabels = {
   ru: {
+    view: 'Вид задач', list: 'Список', kanban: 'Доска', filters: 'Фильтры', move: 'Переместить', find: 'Поиск задач',
+    previousColumn: 'Предыдущий раздел', nextColumn: 'Следующий раздел', emptyColumn: 'Нет задач',
+    stale: 'Задача изменилась. Обновите доску и повторите перенос.',
     repeat: 'Повтор', noRepeat: 'Не повторять', daily: 'Ежедневно', weekly: 'Еженедельно', monthly: 'Ежемесячно',
     interval: 'Интервал', weekdays: 'Дни недели', every: 'Раз в', nextDue: 'Следующий срок',
     override: 'Задать следующий срок', resetNext: 'Вернуть расчёт по правилу', successor: 'Следующая задача',
@@ -44,6 +47,9 @@ export const taskLabels = {
     updated: 'Изменено', board: 'Все задачи', linkedTasks: 'Задачи заметки', chosen: 'Выделенный фрагмент',
   },
   en: {
+    view: 'Task view', list: 'List', kanban: 'Board', filters: 'Filters', move: 'Move', find: 'Find tasks',
+    previousColumn: 'Previous section', nextColumn: 'Next section', emptyColumn: 'No tasks',
+    stale: 'This task changed. Refresh the board and try moving it again.',
     repeat: 'Repeat', noRepeat: 'Do not repeat', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly',
     interval: 'Interval', weekdays: 'Days of the week', every: 'Every', nextDue: 'Next deadline',
     override: 'Set next deadline', resetNext: 'Use calculated deadline', successor: 'Next task',

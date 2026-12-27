@@ -16,11 +16,15 @@ export function projectStyle(name: string) {
   return { '--tone': 'hsl(' + ((hash >>> 0) % 360) + ' 67% 46%)' } as CSSProperties;
 }
 
+export function ProjectTag({ project, text }: { project: string; text: TaskLabels }) {
+  return <span className="task-tag project" style={projectStyle(project)}>
+    <span>{project.trim() || text.noProject}</span>
+  </span>;
+}
+
 export function TaskTags({ task, text }: { task: Pick<Fields, 'project' | 'status'>; text: TaskLabels }) {
   return <>
-    <span className="task-tag project" style={projectStyle(task.project)}>
-      <span>{task.project.trim() || text.noProject}</span>
-    </span>
+    <ProjectTag project={task.project} text={text} />
     <span className="task-tag" data-section={task.status}>{text[task.status]}</span>
   </>;
 }
