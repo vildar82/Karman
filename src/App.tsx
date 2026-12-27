@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -13,6 +13,23 @@ import { taskLabels } from './tasks/labels';
 import type { TaskApi } from '../trial/backend/lib/taskModel';
 import { hasNoteLocks, notesKey, type Note, type NotesApi } from './notes/api';
 import { createAutosave, type PendingDraft, type SaveStatus } from './notes/autosave';
+import { canvasOptions } from './notes/canvas';
+
+const browserCanvas = {
+  ...canvasOptions,
+  canvasActions: {
+    export: false, saveAsImage: false, saveToActiveFile: false, loadScene: false,
+    saveFileToDisk: false, copyAsPng: false, searchMenu: false, setFrameAsActiveTool: false,
+  },
+} as const;
+
+// The command palette listens on window in capture phase, even when the main menu is hidden.
+function preventPalette(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && (event.key === '/' || (event.shiftKey && event.key.toLowerCase() === 'p'))) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
 
 function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, replace, pending }: {
   note: Note; language: Language; api: NotesApi; onBack: () => void; tasks: TaskApi;
@@ -31,6 +48,11 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, repl
   const error = status === 'failed' || status === 'conflict';
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const theme = dark ? 'dark' : 'light';
+
+  useLayoutEffect(() => {
+    window.addEventListener('keydown', preventPalette, true);
+    return () => window.removeEventListener('keydown', preventPalette, true);
+  }, []);
 
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)');
@@ -96,11 +118,18 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, repl
       </header>
       {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
         <button aria-label={taskLabels[language].close} onClick={links.dismiss}>×</button></p>}
-      <div className="canvas" inert={resolving}>
+      <div className="canvas" inert={resolving}
+        onDropCapture={event => { event.preventDefault(); event.stopPropagation(); }}
+        onKeyDownCapture={event => {
+          if (event.ctrlKey || event.metaKey || event.altKey ||
+            (event.target as HTMLElement).closest('input,textarea,[contenteditable]')) return;
+          if (['d', '3', 'l', '6', '9', 'k', 'q', '?'].includes(event.key.toLowerCase())) event.stopPropagation();
+        }}>
         <Excalidraw theme={theme} excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
           viewModeEnabled={readOnly ? true : undefined}
           langCode={language === 'ru' ? 'ru-RU' : 'en'}
-          UIOptions={{ tools: { image: false } }} onChange={saves.draw} />
+          onPaste={data => !data.elements?.some(e => e.type === 'image')}
+          UIOptions={browserCanvas} onChange={saves.draw} />
       </div>
     </div>
   );

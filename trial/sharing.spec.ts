@@ -5,10 +5,12 @@ import { sharing, type ShareRequest } from './backend/lib/sharing.js';
 import type { Board, Card, TaskRequest } from './backend/lib/taskModel.js';
 import { tasks } from './backend/lib/tasks.js';
 import { database, uploadCache } from './testDatabase.js';
+import { draw } from './backend/lib/drawing.js';
 
 const owner = 71;
 const recipient = 82;
 const content = '{"version":1,"elements":[]}';
+const home = process.env.KARMAN_PUBLIC_ASSETS === '1' ? 'https://app9116516595.tgcloud.ai/' : '/';
 
 async function client(page: Page, db: Database, actor: number, lang = 'ru', launch = '', loseCopy = false) {
   const cache = uploadCache();
@@ -45,10 +47,11 @@ async function client(page: Page, db: Database, actor: number, lang = 'ru', laun
         }};
       ` });
     }
-    if (url.hostname !== '127.0.0.1' || route.request().method() !== 'GET') return route.abort();
+    if (url.origin !== new URL(home, 'http://127.0.0.1:4185').origin ||
+        url.pathname.startsWith('/api/') || route.request().method() !== 'GET') return route.abort();
     return route.continue();
   });
-  await page.goto('/' + launch);
+  await page.goto(home + launch);
   return (name: string) => page.getByRole('button', { name, exact: true });
 }
 
@@ -92,7 +95,7 @@ test('a private note invitation, two clients, a forwarded link, conflict copy an
   await expect(other.getByRole('alert')).toContainText('unavailable');
   await expect(other.locator('body')).not.toContainText('План сада');
   await other.close();
-  await guest.goto('/' + launch);
+  await guest.goto(home + launch);
   await expect(guest.getByText(/Владелец · Telegram ID 71/)).toBeVisible();
   await expect(guest.locator('body')).not.toContainText('План сада');
   await theirs('Принять приглашение').click();
@@ -158,6 +161,55 @@ test('opening saved text as owner or shared editor leaves its revision and conte
     expect(await note(db, owner, { action: 'open', id: target.id })).toMatchObject({ revision: 1, content: text });
   }
 });
+
+for (const first of [false, true]) {
+  test(`diagram deletion and Undo in ${first ? 'first drawing' : 'shared editor'}`, async ({ page }) => {
+    const db = database();
+    const id = crypto.randomUUID();
+    await draw(db, owner, { request: id, title: 'Plan', revision: 0, items: [
+      ['diamond', 'a', 0, 0, 160, 100, 'A', 16, '#d6f6ec', null, null],
+      ['ellipse', 'b', 320, 0, 160, 100, 'B', 16, '#e6f0ff', null, null],
+      ['arrow', 'a', 'b', 'Next', 16, null, null],
+    ] });
+    const read = async (legacy: boolean) => {
+      const result = await note(db, owner, { action: legacy ? 'load' : 'open', id }) as { content: string };
+      return JSON.parse(result.content).elements;
+    };
+    const original = await read(false);
+    if (first) {
+      await note(db, owner, { action: 'save', id, revision: 0,
+        content: JSON.stringify({ version: 1, elements: original }) });
+    } else {
+      const target = { kind: 'note', id } as const;
+      const { token, handle } = await sharing(db, owner, { action: 'invite', ...target, recipient, revision: 1,
+        role: 'edit' });
+      await sharing(db, recipient, { action: 'accept', token: token! });
+      await sharing(db, owner, { ...target, action: 'approve', recipient, handle: handle! });
+    }
+    const button = await client(page, db, first ? owner : recipient, first ? 'ru' : 'en');
+    await page.setViewportSize({ width: 1180, height: 780 });
+    if (!first) await button('Shared with me').click();
+    await page.getByText(first ? 'Первый рисунок' : 'Plan', { exact: true }).click();
+    await expect(page.getByRole('radio', { name: first ? 'Ромб' : 'Diamond', exact: true })).toBeAttached();
+    await expect(page.getByRole('radio', { name: first ? 'Линия' : 'Line', exact: true })).toBeAttached();
+    await expect(button(first ? 'Вложения' : 'Attachments')).toBeVisible();
+    if (first) await expect(button('Доступ')).toBeVisible();
+    else await expect(button('Access')).toHaveCount(0);
+    const canvas = page.locator('canvas.interactive');
+    const box = (await canvas.boundingBox())!;
+    const position = { x: box.width / 2 - 185, y: box.height / 2 };
+    if (first) await page.locator('label').filter({ has: page.getByRole('radio', { name: 'Ластик' }) }).click();
+    await canvas.click({ position });
+    if (!first) await page.keyboard.press('Delete');
+    await expect.poll(() => read(first)).toMatchObject([{ id: original[2].id }, { id: original[3].id }]);
+    await button(first ? 'Шаг назад' : 'Undo').click();
+    await expect.poll(() => read(first)).toMatchObject([
+      { id: original[0].id }, { containerId: original[0].id }, { id: original[2].id }, { containerId: original[2].id },
+      { startBinding: { elementId: original[0].id }, endBinding: { elementId: original[2].id } },
+      { containerId: original[4].id, text: 'Next' },
+    ]);
+  });
+}
 
 test('read-only drawing and files stay read-only and Refresh sees owner changes', async ({ page }) => {
   const db = database();

@@ -1,6 +1,23 @@
 .notes-readonly .notes-heading button,
 .notes-readonly .note-list .remove { display: none; }
 
+/* Only the standalone browser editor loads this stylesheet. Keep editing and undo controls. */
+.canvas .excalidraw :is(
+  .ToolIcon__lock, .ToolIcon__penMode, .mobile-misc-tools-container,
+  .ToolIcon:has([data-testid="toolbar-hand"], [data-testid="toolbar-diamond"], [data-testid="toolbar-line"]),
+  .App-toolbar__divider, .App-toolbar__extra-tools-trigger,
+  .main-menu-trigger, .sidebar-trigger__label-element, .help-icon,
+  [data-testid="addToLibrary"], [data-testid="copyAsPng"], [data-testid="copyAsSvg"],
+  [data-testid="wrapSelectionInFrame"]
+) { display: none; }
+
+@media (max-width: 450px) {
+  .canvas .excalidraw .App-toolbar-container .ToolIcon__icon {
+    width: clamp(34px, 11vw, 44px);
+    height: 44px;
+  }
+}
+
 .save-status {
   display: flex;
   align-items: center;
