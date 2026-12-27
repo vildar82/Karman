@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Excalidraw } from '@excalidraw/excalidraw';
+import { Excalidraw, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
 import { formatNoteCount, messages, saveLabels } from './i18n';
@@ -13,7 +13,7 @@ import { taskLabels } from './tasks/labels';
 import type { TaskApi } from '../trial/backend/lib/taskModel';
 import { hasNoteLocks, notesKey, type Note, type NotesApi } from './notes/api';
 import { createAutosave, type PendingDraft, type SaveStatus } from './notes/autosave';
-import { canvasOptions } from './notes/canvas';
+import { canvasOptions, initialElements, onDuplicate } from './notes/canvas';
 
 const browserCanvas = {
   ...canvasOptions,
@@ -40,9 +40,16 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, repl
   const labels = saveLabels[language];
   const readOnly = !hasNoteLocks();
   const [title, setTitle] = useState(note.title);
-  const links = useCanvasTasks(note.document.elements, anchor);
+  const [elements] = useState(() => {
+    const scene = initialElements(note.document.elements);
+    // Assign missing indices before autosave hashes the initial versions.
+    return scene.some(e => !e.index) ? restoreElements(scene, null) : scene;
+  });
+  const links = useCanvasTasks(elements, anchor);
   const [status, setStatus] = useState<SaveStatus>(pending?.status ?? 'idle');
-  const [saves] = useState(() => createAutosave(note, api, setStatus, pending));
+  const [saves] = useState(() => createAutosave(
+    { ...note, document: { ...note.document, elements } }, api, setStatus, pending,
+  ));
   const [resolving, setResolving] = useState(false);
   const [resolutionError, setResolutionError] = useState('');
   const error = status === 'failed' || status === 'conflict';
@@ -125,7 +132,7 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, repl
             (event.target as HTMLElement).closest('input,textarea,[contenteditable]')) return;
           if (['d', '3', 'l', '6', '9', 'k', 'q', '?'].includes(event.key.toLowerCase())) event.stopPropagation();
         }}>
-        <Excalidraw theme={theme} excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
+        <Excalidraw theme={theme} excalidrawAPI={links.setApi} initialData={{ elements }} onDuplicate={onDuplicate}
           viewModeEnabled={readOnly ? true : undefined}
           langCode={language === 'ru' ? 'ru-RU' : 'en'}
           onPaste={data => !data.elements?.some(e => e.type === 'image')}

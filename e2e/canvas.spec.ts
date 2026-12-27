@@ -3,6 +3,7 @@ import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { draw } from '../trial/backend/lib/drawing';
 import { note } from '../trial/backend/lib/note';
 import { database } from '../trial/testDatabase';
+import { checkCut, checkDuplicate, checkWholeCut, drag, drawDiagram } from './diagram';
 
 test.use({ locale: 'en-US' });
 
@@ -70,12 +71,9 @@ async function tool(page: Page, name: string) {
   await page.locator('label').filter({ has: page.getByRole('radio', { name, exact: true }) }).click();
 }
 
-for (const method of ['eraser', 'menu', 'button', 'cut', 'Backspace']) {
+for (const method of ['eraser', 'menu', 'button', 'Backspace']) {
   test(`${method} deletes a labelled shape and its arrows with one Undo`, async ({ page }) => {
     const group = method === 'menu';
-    if (method === 'cut') {
-      await page.addInitScript(() => { navigator.clipboard.writeText = async () => {}; });
-    }
     const original = await openDiagram(page, group);
     const [a, , b, bLabel, c, , , , bc, line] = original;
     const position = { x: a.x + 25, y: a.y + 25 };
@@ -86,7 +84,6 @@ for (const method of ['eraser', 'menu', 'button', 'cut', 'Backspace']) {
       await page.getByRole('listitem').getByRole('button', { name: /^Delete/ }).click();
     }
     if (method === 'button') await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    if (method === 'cut') await page.keyboard.press('Control+x');
     if (method === 'Backspace') await page.keyboard.press('Backspace');
     const ids = async () => (await scene(page)).map(e => e.id);
     await expect.poll(ids).toEqual(group ? [b.id, bLabel.id, line.id] : [b.id, bLabel.id, c.id, bc.id, line.id]);
@@ -99,13 +96,68 @@ for (const method of ['eraser', 'menu', 'button', 'cut', 'Backspace']) {
   });
 }
 
-async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
-  const box = (await page.locator('canvas.interactive').boundingBox())!;
-  await page.mouse.move(box.x + x, box.y + y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + x + dx, box.y + y + dy, { steps: 10 });
-  await page.mouse.up();
+async function newDiagram(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Create note' }).click();
+  await page.locator('.editor-header input').fill('Plan');
+  await drawDiagram(page);
 }
+
+test('Cut keeps the unselected arrow and Russian caption in the source note', async ({ page }) => {
+  await newDiagram(page);
+  await checkCut(page, () => scene(page), 'keyboard');
+});
+
+test('Cut and paste of a whole diagram preserve internal bindings', async ({ page }) => {
+  await newDiagram(page);
+  await checkWholeCut(page, () => scene(page));
+});
+
+test('duplicating one shape leaves its original arrows behind', async ({ page }) => {
+  const [a, , , , , ab, , ca] = await openDiagram(page);
+  await page.locator('canvas.interactive').click({ position: { x: a.x + 20, y: a.y + 20 } });
+  await page.keyboard.press('Control+d');
+  const rectangles = async () => (await scene(page)).filter(e => e.type === 'rectangle');
+  await expect.poll(rectangles).toHaveLength(2);
+  const [original, copy] = await rectangles();
+  expect(original.boundElements).toEqual(a.boundElements);
+  expect(copy.boundElements).toMatchObject([{ type: 'text' }]);
+  await page.keyboard.press('Delete');
+  await expect.poll(rectangles).toHaveLength(1);
+  expect((await scene(page)).find(e => e.id === ab.id)).toMatchObject({ startBinding: { elementId: a.id } });
+  expect((await scene(page)).find(e => e.id === ca.id)).toMatchObject({ endBinding: { elementId: a.id } });
+});
+
+test('opening one-way arrow links is read-only and moving repairs both ends', async ({ page }) => {
+  await newDiagram(page);
+  await page.getByRole('button', { name: 'Back to notes' }).click();
+  const legacy = await page.evaluate(() => {
+    const notes = JSON.parse(localStorage.getItem('karman.notes.v1')!);
+    const [from, to] = notes[0].document.elements;
+    for (const element of notes[0].document.elements) delete element.index;
+    from.boundElements = [];
+    to.boundElements = [];
+    const raw = JSON.stringify(notes);
+    localStorage.setItem('karman.notes.v1', raw);
+    return raw;
+  });
+  await page.clock.install();
+  await page.reload();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await expect(page.locator('canvas.interactive')).toBeVisible();
+  await page.clock.fastForward(1000);
+  expect(await page.evaluate(() => localStorage.getItem('karman.notes.v1'))).toBe(legacy);
+  await drag(page, 385, 215, 0, 190);
+  await expect.poll(async () => (await scene(page))[2].y).toBeGreaterThan(330);
+  const [from, to, arrow] = await scene(page);
+  expect(from.boundElements).toEqual([{ type: 'arrow', id: arrow.id }]);
+  expect(to.boundElements).toEqual(from.boundElements);
+});
+
+test('a duplicated arrow follows both shapes and survives Delete, Undo, Redo and reopening', async ({ page }) => {
+  await newDiagram(page);
+  await checkDuplicate(page, () => scene(page), 'keyboard');
+});
 
 test('a hand-drawn connector follows its restored shape and survives reopening', async ({ page }) => {
   await page.goto('/');
