@@ -1,0 +1,31 @@
+.save-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 90px;
+  min-height: 20px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.save-status [role="alert"] { color: #a62032; }
+.editor-header button:disabled { opacity: .6; cursor: default; }
+.editor[data-theme="dark"] {
+  color-scheme: dark;
+  color: #f5f5f5;
+  background: #171a20;
+}
+.editor[data-theme="dark"] .editor-header button {
+  background: #272b32;
+  border-color: #555963;
+}
+.editor[data-theme="dark"] [role="alert"] { color: #ff9292; }
+
+@media (max-width: 640px) {
+  .editor-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .editor-header input { width: 100%; min-width: 0; }
+  .save-status { grid-column: 1 / -1; justify-content: space-between; }
+}

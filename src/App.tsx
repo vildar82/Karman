@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Excalidraw, hashElementsVersion } from '@excalidraw/excalidraw';
-import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
-import { formatNoteCount, messages } from './i18n';
+import { formatNoteCount, messages, saveLabels } from './i18n';
 import type { Language } from './i18n';
 import { Trash, type TrashTarget, useTrashNotice } from './Trash';
 import { Tasks } from './tasks/Tasks';
@@ -14,6 +13,7 @@ import { taskLabels } from './tasks/labels';
 import type { TaskApi } from '../trial/backend/lib/taskModel';
 import { createBrowserNotesApi } from './notes/api';
 import type { Note, NotesApi } from './notes/api';
+import { createAutosave, type SaveStatus } from './notes/autosave';
 
 function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
   note: Note; language: Language; api: NotesApi; onBack: () => void; tasks: TaskApi;
@@ -22,51 +22,58 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
   const text = messages[language];
   const [title, setTitle] = useState(note.title);
   const links = useCanvasTasks(note.document.elements, anchor);
-  const currentTitle = useRef(note.title);
-  const saved = useRef(note);
-  const lastSaved = useRef(hashElementsVersion(note.document.elements));
-  const currentElements = useRef(note.document.elements);
-  const [error, setError] = useState(false);
+  const [status, setStatus] = useState<SaveStatus>('idle');
+  const [saves] = useState(() => createAutosave(note, api, setStatus));
+  const error = status === 'failed' || status === 'conflict';
+  const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const theme = dark ? 'dark' : 'light';
 
-  function save(elements: readonly ExcalidrawElement[]) {
-    currentElements.current = elements;
-    // Excalidraw normalizes fields such as boundElements on load without editing the scene.
-    const version = hashElementsVersion(elements);
-    if (version === lastSaved.current && currentTitle.current === saved.current.title) {
-      setError(false);
-      return;
-    }
-    try {
-      saved.current = api.save(note.id, { version: 1, elements }, currentTitle.current, saved.current.revision);
-      lastSaved.current = version;
-      setError(false);
-    } catch {
-      setError(true);
-    }
-  }
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setDark(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!saves.flush()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      saves.cancel();
+    };
+  }, [saves]);
 
   return (
-    <div className="editor">
+    <div className="editor" data-theme={theme}>
       <header className="editor-header">
-        <button type="button" disabled={error} onClick={onBack}>{text.backToNotes}</button>
+        <button type="button" disabled={error} onClick={() => { if (saves.flush()) onBack(); }}>
+          {text.backToNotes}
+        </button>
         <input aria-label={text.title} maxLength={120} value={title} placeholder={text.untitledNote}
           onChange={event => {
-            currentTitle.current = event.target.value;
             setTitle(event.target.value);
-            save(currentElements.current);
+            saves.rename(event.target.value);
           }} />
-        <Tasks api={tasks} language={language} disabled={error} openNote={openNote}
-          current={{ key: 'note:' + note.id, title, get revision() { return saved.current.revision; },
+        <Tasks api={tasks} language={language} disabled={error || status === 'saving'} openNote={openNote}
+          current={{ key: 'note:' + note.id, title, revision: saves.revision,
             selection: links.selection, focus: links.focus }} />
-        {error && <><span role="alert">{text.storageError}</span>
-          <button type="button" onClick={() => save(currentElements.current)}>{text.retry}</button></>}
+        <div className="save-status">
+          <span role={error ? 'alert' : 'status'}>{status !== 'idle' && saveLabels[language][status]}</span>
+          {status === 'failed' && <button type="button" onClick={saves.flush}>{text.retry}</button>}
+        </div>
       </header>
       {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
         <button aria-label={taskLabels[language].close} onClick={links.dismiss}>×</button></p>}
       <div className="canvas">
-        <Excalidraw excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
+        <Excalidraw theme={theme} excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
           langCode={language === 'ru' ? 'ru-RU' : 'en'}
-          UIOptions={{ tools: { image: false } }} onChange={save} />
+          UIOptions={{ tools: { image: false } }} onChange={saves.draw} />
       </div>
     </div>
   );
