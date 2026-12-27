@@ -13,7 +13,18 @@ async function label(bot: number) {
   return String(bot);
 }
 
-export async function sendMenu(owner: number) {
+export async function sendMenu(owner: number, ru: boolean) {
+  const copy = ru ? {
+    title: 'Персональные боты Кармана', empty: 'У вас пока нет персональных ботов.',
+    enabled: 'доступ открыт', disabled: 'доступ закрыт', revoke: 'Отозвать доступ', allow: 'Разрешить',
+    warning: 'Разрешение даёт обладателю токена бота право читать и изменять все ваши активные заметки и задачи.',
+    setup: 'Включите Bot-to-Bot в BotFather. Не отправляйте токен в чат.', create: 'Создать персонального бота',
+  } : {
+    title: 'Personal Karman bots', empty: 'You have no personal bots yet.',
+    enabled: 'access granted', disabled: 'access denied', revoke: 'Revoke access', allow: 'Allow',
+    warning: 'Granting access lets anyone with the bot token read and edit all your active notes and tasks.',
+    setup: 'Enable Bot-to-Bot in BotFather. Never paste tokens in chat.', create: 'Create personal bot',
+  };
   const entries = await db.all(
     'SELECT bot, permission FROM managed_bots WHERE creator = :owner AND disputed = 0 ORDER BY bot LIMIT 40',
     { ':owner': owner }) as Entry[];
@@ -22,9 +33,9 @@ export async function sendMenu(owner: number) {
     const enabled = (permission ?? 0) > 0;
     return {
       line: (enabled ? '🟢 ' : '🔴 ') + (name === String(bot) ? name : name + ' · ' + bot)
-        + (enabled ? ' — доступ открыт' : ' — доступ закрыт'),
+        + ' — ' + (enabled ? copy.enabled : copy.disabled),
       button: {
-        text: (enabled ? 'Отозвать доступ · ' : 'Разрешить · ') + name,
+        text: (enabled ? copy.revoke : copy.allow) + ' · ' + name,
         callback_data: 'agent:' + bot + ':' + (permission ?? 0),
       },
     };
@@ -32,16 +43,13 @@ export async function sendMenu(owner: number) {
   await api.sendMessage({
     chat_id: owner,
     text: [
-      'Персональные боты Кармана', '',
-      ...(rows.length ? rows.map(r => r.line) : ['У вас пока нет персональных ботов.']),
-      '', 'Разрешение даёт обладателю токена бота право читать и изменять все ваши активные заметки и задачи.',
-      'Включите Bot-to-Bot в BotFather. Не отправляйте токен в чат.',
+      copy.title, '', ...(rows.length ? rows.map(r => r.line) : [copy.empty]), '', copy.warning, copy.setup,
     ].join('\n'),
     link_preview_options: { is_disabled: true },
     reply_markup: { inline_keyboard: [
       ...rows.map(r => [r.button]),
-      [connectButton(true)],
-      [{ text: 'Создать персонального бота', url: 'https://t.me/newbot/karman_notes_bot' }],
+      [connectButton(ru)],
+      [{ text: copy.create, url: 'https://t.me/newbot/karman_notes_bot' }],
     ] },
   });
 }

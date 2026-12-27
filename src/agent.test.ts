@@ -123,13 +123,13 @@ function latestButton() {
 test('copyable menu grants and revokes once, never accepts old buttons or another owner', async () => {
   await message(input('/agents'));
   const grant = latestButton();
-  expect(grant.text).toContain('Разрешить · @GardenBot');
+  expect(grant.text).toContain('Allow · @GardenBot');
   await click(grant.callback_data, 10, { ...user, id: 8 });
   expect((await run('tasks')).error).toBe('denied');
   await click(grant.callback_data, 10);
   expect((await run('tasks')).data).toEqual([]);
   const revoke = latestButton();
-  expect(revoke.text).toContain('Отозвать доступ · @GardenBot');
+  expect(revoke.text).toContain('Revoke access · @GardenBot');
   await click(revoke.callback_data, 12);
   await click(grant.callback_data, 10);
   expect((await run('tasks')).error).toBe('denied');
@@ -157,7 +157,12 @@ test.each(['ru', 'en'])('private onboarding provides a copyable skill prompt wit
   for (const command of ['/start', '/agents']) {
     await message(input(command, owner));
     const keys = vi.mocked(api.sendMessage).mock.calls.at(-1)![0].reply_markup!.inline_keyboard.flat();
-    expect(keys).toContainEqual(expect.objectContaining({ callback_data: 'connect' }));
+    expect(keys).toContainEqual(expect.objectContaining({
+      callback_data: 'connect', text: language_code === 'ru' ? 'Подключить AI-агента' : 'Connect an AI agent',
+    }));
+    if (command === '/agents') {
+      expect(latestButton().text).toBe((language_code === 'ru' ? 'Разрешить' : 'Allow') + ' · @GardenBot');
+    }
   }
   await click('connect', 11, owner);
   const info = vi.mocked(api.sendMessage).mock.calls.at(-1)![0];
@@ -166,6 +171,9 @@ test.each(['ru', 'en'])('private onboarding provides a copyable skill prompt wit
   expect(copy.copy_text.text.length).toBeLessThanOrEqual(256);
   expect(copy.copy_text.text).toContain(link.url);
   expect(info.text).toContain(copy.copy_text.text);
+  expect(info.text).toContain('API Token');
+  expect(info.text).toContain('KARMAN_PERSONAL_TOKEN');
+  expect(link.url).toMatch(/^https:\/\/github\.com\/vildar82\/Karman\/tree\/[a-f0-9]{40}\/skills\/karman-personal$/);
   expect(info.protect_content).toBeFalsy();
   expect(await run('ping')).toEqual({ error: 'denied' });
   await allow();
