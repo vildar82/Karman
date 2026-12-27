@@ -93,3 +93,40 @@
   .app-header { padding-inline: 10px; }
   .brand img { width: 28px; height: 28px; }
 }
+
+.brand .shared-launch { margin-left: 0; }
+.task-controls .record-actions { margin-top: 20px; }
+.task-controls .record-actions .file-launch { margin-top: 0; }
+.tasks-dialog.share-page {
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  height: var(--tg-viewport-stable-height, 100dvh);
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.share-page.sharing { max-width: 680px; }
+.sharing :is(.task-bar, .task-body, .task-footer) { overflow-wrap: anywhere; }
+.sharing .task-bar { flex-wrap: wrap; }
+.sharing .task-bar h2 { flex: 1; font-size: 18px; }
+.sharing .task-body > *, .sharing form > * { display: block; margin: 0 0 14px; }
+.sharing .task-body p, .sharing small { color: var(--subtle); line-height: 1.45; }
+.sharing .task-body label { font-weight: 550; }
+.sharing .task-input { margin-top: 6px; }
+.sharing .grant, .sharing form { border-top: 1px solid var(--rule); padding-top: 16px; }
+.sharing .grant p, .sharing section p { margin: 6px 0 10px; }
+.sharing .task-body .task-row { display: flex; width: 100%; }
+.sharing .task-row small { display: block; margin-top: 4px; }
+.sharing .copy-value { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.sharing .copy-value label { flex: 1 1 134px; min-width: 0; }
+.sharing .copy-value small { width: 100%; }
+.sharing .share-invite { padding: 16px; background: var(--tint); border-radius: 14px; }
+.sharing .share-invite h3 { margin: 0 0 10px; }
+.sharing .share-invite p:last-child { margin-bottom: 0; }
+@media (max-width: 510px) {
+  .brand .shared-launch { order: 1; width: 100%; justify-content: center; }
+  .sharing .task-bar h2 { font-size: 16px; }
+  .sharing .task-body .copy-value button { flex-grow: 1; }
+}

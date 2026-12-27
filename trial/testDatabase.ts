@@ -29,7 +29,13 @@ export function database(seed = false): Database {
     revision INTEGER NOT NULL, operation TEXT NOT NULL, updated INTEGER NOT NULL, deleted INTEGER NOT NULL,
     PRIMARY KEY(owner, id))`);
   sql.exec('ALTER TABLE task_cards ADD COLUMN delivery TEXT');
-  for (const table of ['notes', 'trial_notes', 'task_cards']) sql.exec(`ALTER TABLE ${table} ADD COLUMN files TEXT`);
+  for (const table of ['notes', 'trial_notes', 'task_cards']) {
+    sql.exec(`ALTER TABLE ${table} ADD COLUMN files TEXT`);
+    sql.exec(`ALTER TABLE ${table} ADD COLUMN share_epoch INTEGER`);
+  }
+  sql.exec(`CREATE TABLE entry_shares(recipient INTEGER NOT NULL, owner INTEGER NOT NULL, kind TEXT NOT NULL,
+    entry TEXT NOT NULL, epoch INTEGER NOT NULL, handle TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL,
+    digest TEXT, expires INTEGER NOT NULL, PRIMARY KEY(recipient, owner, kind, entry))`);
   return {
     async all(query, params) { return sql.prepare(query).all(params); },
     async get(query, params) { return sql.prepare(query).get(params) ?? null; },

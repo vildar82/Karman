@@ -15,6 +15,7 @@ const unsupported = [
 
 // Inspect every line before deriving any persistent fields. Never quote a suspected credential.
 function looksSensitive(text: string) {
+  if (/share_[a-f0-9]{64}/i.test(text)) return true;
   if (/\d{5,16}:[\w-]{15,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\s+\S+|:\/\/[^\s/:]+:[^\s/]+@/i.test(text))
     return true;
   if (/(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|glpat-|eyJ)[\w-]{12,}/.test(text)) return true;

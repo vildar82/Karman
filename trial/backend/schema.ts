@@ -16,6 +16,7 @@ export const snapshots = table('snapshots', {
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
 
 export const trialNotes = table('trial_notes', {
+  shareEpoch: integer('share_epoch'),
   files: text('files'),
   owner: integer('owner').primaryKey(),
   id: text('id').notNull(),
@@ -27,6 +28,7 @@ export const trialNotes = table('trial_notes', {
 });
 
 export const notes = table('notes', {
+  shareEpoch: integer('share_epoch'),
   files: text('files'),
   owner: integer('owner').notNull(),
   id: text('id').notNull(),
@@ -38,6 +40,7 @@ export const notes = table('notes', {
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
 
 export const taskCards = table('task_cards', {
+  shareEpoch: integer('share_epoch'),
   files: text('files'),
   owner: integer('owner').notNull(),
   id: text('id').notNull(),
@@ -53,3 +56,16 @@ export const taskCards = table('task_cards', {
   updated: integer('updated').notNull(),
   deleted: integer('deleted').notNull(),
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
+
+export const entryShares = table('entry_shares', {
+  recipient: integer('recipient').notNull(),
+  owner: integer('owner').notNull(),
+  kind: text('kind').notNull(),
+  entry: text('entry').notNull(),
+  epoch: integer('epoch').notNull(),
+  handle: text('handle').notNull(),
+  role: text('role').notNull(),
+  state: text('state').notNull(),
+  digest: text('digest'),
+  expires: integer('expires').notNull(),
+}, t => ({ pk: primaryKey({ columns: [t.recipient, t.owner, t.kind, t.entry] }) }));

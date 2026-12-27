@@ -44,7 +44,7 @@ function unique<T>(set: Set<T>, value: T) {
   set.add(value);
 }
 
-function validateCanvas(content: string) {
+export function validateCanvas(content: string, shared = false) {
   const doc = JSON.parse(content);
   shape(doc, 'elements version');
   check(doc.version === 1 && Array.isArray(doc.elements));
@@ -54,6 +54,10 @@ function validateCanvas(content: string) {
     unique(ids, e.id);
     check(['text', 'freedraw', 'rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'frame', 'magicframe',
       'image', 'embeddable', 'iframe'].includes(e.type));
+    if (shared) {
+      check(!['iframe', 'embeddable', 'magicframe'].includes(e.type));
+      check(!e.link || (typeof e.link === 'string' && /^https?:\/\//i.test(e.link)));
+    }
     if (e.type === 'text') check(typeof e.text === 'string' &&
       (e.originalText === undefined || typeof e.originalText === 'string'));
     if (['line', 'arrow', 'freedraw'].includes(e.type)) {

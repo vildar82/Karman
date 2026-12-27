@@ -85,7 +85,8 @@ async function change(db: Database, owner: number, input: Mutation): Promise<Res
   } else {
     result = await db.run(`UPDATE task_cards SET title = :title, project = :project, status = :status,
         details = :details, links = :links, revision = :revision, operation = :operation,
-        updated = :updated, deleted = :deleted
+        updated = :updated, deleted = :deleted,
+        share_epoch = CASE WHEN deleted = :deleted THEN share_epoch ELSE coalesce(share_epoch,0) + 1 END
         WHERE owner = :owner AND id = :id AND revision = :expected AND deleted = :previous AND ${condition}`,
       { ...params, ':expected': input.revision, ':previous': Number(old?.deleted ?? 0) });
   }

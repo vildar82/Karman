@@ -47,7 +47,8 @@ export async function moveNote(db: Database, owner: number, input: Extract<Reque
   const now = Date.now();
   const guard = restore ? 'deleted > 1 AND deleted > :time' : 'deleted IS NULL';
   const result = await db.run(
-    `UPDATE ${table} SET deleted = ${restore ? 'NULL' : ':time'}, revision = revision + 1
+    `UPDATE ${table} SET deleted = ${restore ? 'NULL' : ':time'}, revision = revision + 1,
+       share_epoch = coalesce(share_epoch,0) + 1
      WHERE owner = :owner AND id = :id AND revision = :revision AND ${guard}`,
     { ':owner': owner, ':id': input.id, ':revision': input.revision, ':time': restore ? now - retention : now });
   if (result.rowsAffected !== 1) return { conflict: true };

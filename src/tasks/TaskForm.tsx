@@ -10,7 +10,8 @@ export function fieldsOf(card: Card): Fields {
   return { title, project, status, description, proof, milestones, dueAt, reminder, repeat };
 }
 
-export function TaskForm({ editing, language, card, fields, update, origin, fragment, submit, now, telegram }: {
+export function TaskForm({ editing, language, card, fields, update, origin, fragment, submit, now, telegram, shared }: {
+  shared?: boolean;
   now: number;
   telegram: boolean;
   editing: boolean;
@@ -59,7 +60,7 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
           <input className="task-input" value={fields.project} maxLength={100}
             onChange={e => update({ ...fields, project: e.target.value })} />
         </label>
-        {card && <label>{t.status}
+        {card && !shared && <label>{t.status}
           <select className="task-input" value={fields.status} onChange={e => {
             const status = e.target.value as Section;
             if (status === 'archive' && !fields.repeat && fields.reminder?.at !== card.reminder?.at) {
@@ -70,12 +71,12 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
           </select>
         </label>}
       </div>
-      {card && (fields.status === 'archive' || fields.proof) && <label>{t.proof}
+      {card && (shared || fields.status === 'archive' || fields.proof) && <label>{t.proof}
         <textarea className="task-input" required={fields.status === 'archive'} value={fields.proof} rows={2}
           maxLength={2000} onChange={e => update({ ...fields, proof: e.target.value })} />
       </label>}
-      <ScheduleEditor fields={fields} update={update} language={language} telegram={telegram} />
-      {!card?.nextId && card?.status !== 'archive' &&
+      {!shared && <ScheduleEditor fields={fields} update={update} language={language} telegram={telegram} />}
+      {!shared && !card?.nextId && card?.status !== 'archive' &&
         <RepeatSettings fields={fields} update={update} language={language} now={now} />}
       {reminder}
       <label>{t.description}
