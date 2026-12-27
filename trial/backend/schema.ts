@@ -43,6 +43,7 @@ export const taskCards = table('task_cards', {
   project: text('project').notNull(),
   status: text('status').notNull(),
   details: text('details').notNull(),
+  delivery: text('delivery'),
   links: text('links').notNull(),
   revision: integer('revision').notNull(),
   operation: text('operation').notNull(),

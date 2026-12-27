@@ -2,14 +2,17 @@ import { milestones, sections } from '../../trial/backend/lib/taskModel';
 import type { Card, Fields, Section } from '../../trial/backend/lib/taskModel';
 import type { Language } from '../i18n';
 import { Markdown } from './Markdown';
+import { Deadline, ScheduleEditor } from './Deadline';
 import { taskLabels } from './labels';
 
 export function fieldsOf(card: Card): Fields {
-  const { title, project, status, description, proof, milestones } = card;
-  return { title, project, status, description, proof, milestones };
+  const { title, project, status, description, proof, milestones, dueAt, reminder } = card;
+  return { title, project, status, description, proof, milestones, dueAt, reminder };
 }
 
-export function TaskForm({ editing, language, card, fields, update, origin, fragment, submit }: {
+export function TaskForm({ editing, language, card, fields, update, origin, fragment, submit, now, telegram }: {
+  now: number;
+  telegram: boolean;
   editing: boolean;
   language: Language;
   card?: Card;
@@ -21,11 +24,20 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
 }) {
   const t = taskLabels[language];
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
+  const state = fields.reminder?.at === card?.reminder?.at ? card?.delivery : undefined;
+  const reminder = fields.reminder && <p className="notice">
+    {fields.status === 'archive' ? t.paused : <>
+      {t.remind} · {date.format(fields.reminder.at)}
+      {state && ' · ' + ({ retry: t.retrying, sent: t.sent, failed: t.rejected, unknown: t.unknown })[state]}
+    </>}
+  </p>;
   return <>
     {!card && <p className="origin">{origin && <span>{t.attachedTo} · <strong>{origin}</strong>
       {fragment && ' · ' + t.chosen}</span>}{t.willCreate}</p>}
     {!editing ? <article className="task-reading">
       <h1>{fields.title.trim() || t.blank}</h1>
+      <Deadline task={fields} language={language} now={now} />
+      {reminder}
       {fields.description.trim() ? <Markdown source={fields.description} />
         : <p className="notice">{t.noDescription}</p>}
       {fields.proof && <section><h3>{t.proof}</h3><Markdown source={fields.proof} /></section>}
@@ -49,12 +61,16 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
         {card && <label>{t.status}
           <select className="task-input" value={fields.status} onChange={e => {
             const status = e.target.value as Section;
-            update({ ...fields, status });
+            if (status === 'archive' && fields.reminder?.at !== card.reminder?.at) {
+              update({ ...fields, status, reminder: null });
+            } else update({ ...fields, status });
           }}>
             {sections.map(section => <option value={section} key={section}>{t[section]}</option>)}
           </select>
         </label>}
       </div>
+      <ScheduleEditor fields={fields} update={update} language={language} telegram={telegram} />
+      {reminder}
       <label>{t.description}
         <textarea className="task-input" rows={12} maxLength={16000} value={fields.description}
           onChange={e => update({ ...fields, description: e.target.value })} />

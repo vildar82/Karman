@@ -38,7 +38,9 @@ async function load(db: Database, owner: number, id: string) {
 // Capture all three tables in one SQLite statement. Do not copy managed bots or operation tokens.
 // Deleted rows have their own trash deadline. Only links visible at capture time are included.
 const capture = `INSERT INTO snapshots (owner,id,created,digest,payload)
-  SELECT :owner,:id,:now,'',json_object('version',1,'created',CAST(:now AS INTEGER),'account',:account,
+  SELECT :owner,:id,:now,'',json_object('version',CASE WHEN EXISTS (
+    SELECT 1 FROM task_cards WHERE owner=:owner AND deleted=0 AND json_extract(details,'$.dueAt') IS NOT NULL
+  ) THEN 2 ELSE 1 END,'created',CAST(:now AS INTEGER),'account',:account,
     'notes',json((SELECT json_group_array(json_object('key',key,'title',title,'revision',revision,
       'updated',updated,'content',content)) FROM (
       SELECT 'first:' || id AS key,title,revision,updated,content FROM trial_notes

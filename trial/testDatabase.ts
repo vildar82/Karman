@@ -19,6 +19,7 @@ export function database(seed = false): Database {
     title TEXT NOT NULL, project TEXT NOT NULL, status TEXT NOT NULL, details TEXT NOT NULL, links TEXT NOT NULL,
     revision INTEGER NOT NULL, operation TEXT NOT NULL, updated INTEGER NOT NULL, deleted INTEGER NOT NULL,
     PRIMARY KEY(owner, id))`);
+  sql.exec('ALTER TABLE task_cards ADD COLUMN delivery TEXT');
   return {
     async all(query, params) { return sql.prepare(query).all(params); },
     async get(query, params) { return sql.prepare(query).get(params) ?? null; },

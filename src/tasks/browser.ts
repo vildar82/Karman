@@ -78,6 +78,8 @@ function purgeCards(storage: Storage, retained?: Set<string>) {
     }
     if (typeof item.deleted !== 'number' || item.deleted <= 1 || item.deleted + retention > now) continue;
     changed = true;
+    delete item.dueAt;
+    delete item.reminder;
     Object.assign(item, newFields(), { links: [], history: [], completed: null, operation: '',
       revision: item.revision + 1, deleted: true });
   }

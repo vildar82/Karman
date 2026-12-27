@@ -7,6 +7,7 @@ import managed from '../trial/backend/handlers/managed_bot';
 import { database } from '../trial/testDatabase';
 import { agentReply } from '../trial/backend/lib/agent';
 import { note } from '../trial/backend/lib/note';
+import { tasks } from '../trial/backend/lib/tasks';
 
 vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn(), getChat: vi.fn(),
   answerCallbackQuery: vi.fn(async () => true), editMessageText: vi.fn(async () => true) } }));
@@ -91,6 +92,22 @@ test('create, link, edit, search and unlink with revision checks', async () => {
   expect((await run('task-read', { id })).data).toMatchObject({ ...fields, status: 'doing', links: [{ key }] });
   expect((await run('task-unlink', { id, revision: 3, key, linkRevision: 2 })).revision).toBe(4);
   expect((await run('task-read', { id })).data.links).toEqual([]);
+});
+
+test('an agent can edit a deadline but cannot arm or silently move an owner reminder', async () => {
+  await allow();
+  const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
+  const reminder = { at: dueAt, language: 'en' as const };
+  const { id: created } = await run('task-create', { fields: { title: 'A', dueAt } });
+  expect((await run('task-read', { id: created })).data.dueAt).toBe(dueAt);
+  const id = crypto.randomUUID();
+  await tasks(db, 7, { action: 'create', id, title: 'B', dueAt, reminder });
+  const target = { id, revision: 1 };
+  for (const fields of [{ reminder }, { dueAt: null }]) {
+    expect(await run('task-edit', { ...target, fields })).toEqual({ error: 'invalid' });
+  }
+  await run('task-edit', { ...target, fields: { title: 'C' } });
+  expect((await run('task-read', { id })).data).toMatchObject({ title: 'C', dueAt, reminder });
 });
 
 test('long text can be read across bounded Telegram replies', async () => {

@@ -1,5 +1,25 @@
 import { expect, test } from '@playwright/test';
 
+test.describe('browser dates', () => {
+  test.use({ timezoneId: 'Asia/Kathmandu' });
+  test('persists a local date across a UTC day boundary without offering bot delivery', async ({ page }) => {
+    await page.goto('/');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Tasks').click();
+    await button('+ Task').click();
+    await page.getByLabel('Task title').fill('Leap year');
+    await page.getByLabel(/Due ·/).fill('2028-03-01T00:10');
+    await expect(page.getByLabel('Remind me in Telegram')).toHaveCount(0);
+    await button('Create').click();
+    await expect(page.locator('.task-deadline')).toHaveAttribute('datetime', '2028-02-29T18:25:00.000Z');
+    await page.reload();
+    await button('Tasks').click();
+    await page.getByText('Leap year').click();
+    await button('Edit').click();
+    await expect(page.getByLabel(/Due ·/)).toHaveValue('2028-03-01T00:10');
+  });
+});
+
 test('runs the task board from Inbox to Archive and protects a draft across concurrent browser sessions',
   async ({ page, context }) => {
     const button = (name: string) => page.getByRole('button', { name, exact: true });

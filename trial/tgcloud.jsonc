@@ -2,6 +2,7 @@
   "static": { "source": "dist" },
   "schedules": {
     "trash-cleanup": { "task": "emptyTrash", "cron": "*/15 * * * *" },
-    "daily-backup": { "task": "dailyBackup", "cron": "2-59/5 * * * *" }
+    "daily-backup": { "task": "dailyBackup", "cron": "2-59/5 * * * *" },
+    "task-reminders": { "task": "remind", "cron": "* * * * *" }
   }
 }

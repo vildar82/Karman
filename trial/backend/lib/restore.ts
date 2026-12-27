@@ -41,7 +41,8 @@ export async function restore(db: Database, data: Archive, owner: number, id: st
     SELECT :owner,id,(SELECT COALESCE(MAX(number),0) FROM task_cards WHERE owner=:owner)+ordinal+1,
       json_extract(card,'$.title'),json_extract(card,'$.project'),
       CASE json_extract(card,'$.status') WHEN 'doing' THEN 'inbox' ELSE json_extract(card,'$.status') END,
-      json_extract(card,'$.details'),json_extract(:links,'$[' || ordinal || ']'),1,:digest,:now,0
+      json_remove(json_extract(card,'$.details'),'$.reminder'),
+      json_extract(:links,'$[' || ordinal || ']'),1,:digest,:now,0
     FROM (${cards}) WHERE (${intact})=:count ON CONFLICT DO NOTHING`,
     { ...noteParams, ...cardParams, ':now': now, ':links': JSON.stringify(links), ':count': data.notes.length });
   const final = await db.get(`SELECT (${intact}) AS valid,

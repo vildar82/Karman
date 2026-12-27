@@ -10,7 +10,7 @@ export type BackupRequest =
   | { action: 'upload'; digest: string; offset: number; part: string }
   | { action: 'restore'; id: string; digest: string; language: 'ru' | 'en' };
 export type Archive = {
-  version: 1;
+  version: 1 | 2;
   account: string;
   created: number;
   notes: { key: string; title: string | null; revision: number; updated: number | null; content: string }[];
@@ -68,7 +68,7 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
   // SQLite reads the first duplicate property, JSON.parse the last. Require the writer's representation.
   check(JSON.stringify(data) === payload);
   shape(data, 'account created notes tasks version');
-  check(data.version === 1 && positive(data.created) && typeof data.account === 'string' &&
+  check((data.version === 1 || data.version === 2) && positive(data.created) && typeof data.account === 'string' &&
     Array.isArray(data.notes) && Array.isArray(data.tasks));
   const keys = new Set<string>();
   let first = false;
@@ -94,7 +94,11 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
     unique(numbers, t.number);
     check(typeof t.details === 'string');
     const details = JSON.parse(t.details);
-    shape(details, 'completed created description history milestones proof');
+    check(JSON.stringify(details) === t.details);
+    const { dueAt, reminder, ...original } = details;
+    shape(original, 'completed created description history milestones proof');
+    check(dueAt !== null && reminder !== null);
+    if (data.version === 1) check(dueAt === undefined && reminder === undefined);
     check(validMutation({ action: 'edit', id: t.id, operation: t.id, revision: t.revision,
       fields: { ...details, title: t.title, project: t.project, status: t.status } }));
     check(positive(details.created) && (t.status === 'archive' ? positive(details.completed) :

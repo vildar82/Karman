@@ -9,6 +9,7 @@ import { getLanguage, messages } from '../src/i18n';
 import '../src/styles.css';
 import './telegram.css';
 import { Tasks } from '../src/tasks/Tasks';
+import { isId } from './backend/lib/taskModel';
 import { taskLabels } from '../src/tasks/labels';
 import { useCanvasTasks } from '../src/tasks/canvas';
 import type { Board, Card, Result, TaskApi, TaskRequest } from './backend/lib/taskModel';
@@ -28,7 +29,8 @@ type WebApp = {
   ready(): void;
   expand(): void;
   disableVerticalSwipes?(): void;
-  initDataUnsafe?: { user?: { language_code?: string } };
+  initDataUnsafe?: { start_param?: string; user?: { language_code?: string; allows_write_to_pm?: boolean } };
+  requestWriteAccess?(callback: (allowed: boolean) => void): void;
   Serverless?: {
     call(name: string, input: Request | TaskRequest | BackupRequest,
       done: (error: unknown, result: unknown) => void): void;
@@ -37,6 +39,16 @@ type WebApp = {
 const app = (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram?.WebApp;
 const language = getLanguage(navigator.language, app?.initDataUnsafe?.user?.language_code);
 const text = messages[language];
+const start = app?.initDataUnsafe?.start_param ?? new URLSearchParams(location.search).get('tgWebAppStartParam');
+const target = start?.startsWith('task_') ? start.slice(5) : undefined;
+
+async function allowReminder() {
+  if (!app?.requestWriteAccess || app.initDataUnsafe?.user?.allows_write_to_pm) return true;
+  return new Promise<boolean>(resolve => {
+    const timeout = setTimeout(() => resolve(false), 60000);
+    app.requestWriteAccess!(allowed => { clearTimeout(timeout); resolve(allowed); });
+  });
+}
 document.documentElement.lang = language;
 document.title = text.appName;
 const labels = language === 'ru' ? {
@@ -133,7 +145,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
       <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>
       <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
         onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />
-      <Tasks api={taskApi} language={language} disabled={status !== 'saved'}
+      <Tasks api={taskApi} language={language} disabled={status !== 'saved'} allowReminder={allowReminder}
         openNote={openLinked} protect={protectDraft} current={{
           key: (current.legacy ? 'first:' : 'note:') + current.id, title, revision: current.revision,
           selection: links.selection, focus: links.focus,
@@ -157,6 +169,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
 }
 
 function Karman() {
+  const [initialTask, setInitialTask] = useState(isId(target) ? target : undefined);
   const [theme, setTheme] = useState<Theme>(app?.colorScheme ?? 'light');
   const [entries, setEntries] = useState<Entry[]>();
   const [note, setNote] = useState<Note>();
@@ -254,6 +267,7 @@ function Karman() {
   }
 
   async function open(entry: Pick<Entry, 'id' | 'legacy'>, element?: string) {
+    setInitialTask(undefined);
     setError(false);
     setBusy(true);
     try {
@@ -290,7 +304,8 @@ function Karman() {
   const find = (id: string) => notes.find(n => n.id === id)!.entry;
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
     taskButton={<>
-      <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft} />
+      <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft}
+        initialTask={initialTask} allowReminder={allowReminder} />
       <Backups language={language} disabled={busy} call={input => call(input, 'backups')}
         refresh={() => search(query)} />
       <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => { undo.clear(); search(query); }}

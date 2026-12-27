@@ -75,6 +75,22 @@ async function save(api: TaskApi, input: Mutation) {
 
 for (const factory of [browser, sqlite]) {
   describe(factory.name, () => {
+    it('preserves dates through legacy edits and only clears reminders on explicit changes', async () => {
+      const { api, reopen } = await factory();
+      const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
+      const reminder = { at: dueAt, language: 'ru' as const };
+      const first = await save(api, { ...create('One'), dueAt, reminder });
+      const second = await save(api, edit(first, { title: 'Two' }));
+      expect(await reopen().read(first.id)).toMatchObject({ dueAt, reminder, title: 'Two' });
+      expect((await api.board()).tasks[0]).toMatchObject({ dueAt });
+      const third = await save(api, edit(second, { reminder: null }));
+      expect(third.dueAt).toBe(dueAt);
+      expect(third.reminder).toBeFalsy();
+      const last = await save(api, edit(third, { dueAt: null }));
+      expect(last.dueAt).toBeFalsy();
+      expect(last.reminder).toBeFalsy();
+    });
+
     it('creates once, keeps stable numbers and separately records completion and delivery', async () => {
       const { api, reopen } = await factory();
       const input = create('One');

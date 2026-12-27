@@ -105,8 +105,9 @@ async function taskCommand(db: Database, owner: number, c: Command) {
   }
   let change: Mutation;
   if (c.op === 'task-create') {
-    if (!c.fields?.title || Object.keys(c.fields).some(k => !['title','project','description'].includes(k))) return invalid;
-    change = { action: 'create', id: c.request, title: c.fields.title,
+    const allowed = ['title', 'project', 'description', 'dueAt'];
+    if (!c.fields?.title || Object.keys(c.fields).some(k => !allowed.includes(k))) return invalid;
+    change = { action: 'create', id: c.request, title: c.fields.title, dueAt: c.fields.dueAt,
       project: c.fields.project, description: c.fields.description };
   } else {
     if (!isId(c.id)) return invalid;
@@ -117,8 +118,10 @@ async function taskCommand(db: Database, owner: number, c: Command) {
     const base = { id: c.id, revision: c.revision, operation: c.request };
     if (c.op === 'task-edit') {
       const { title, description, status, project, milestones, proof } = card;
-      const fields = { title, description, status, project, milestones, proof };
-      if (!c.fields || !Object.keys(c.fields).length || Object.keys(c.fields).some(k => !Object.hasOwn(fields,k))) return invalid;
+      const fields = { title, description, status, project, milestones, proof, dueAt: card.dueAt };
+      if (!c.fields || !Object.keys(c.fields).length ||
+          Object.keys(c.fields).some(k => !Object.hasOwn(fields, k))) return invalid;
+      if (card.reminder && c.fields.dueAt !== undefined && c.fields.dueAt !== card.dueAt) return invalid;
       change = { ...base, action: 'edit', fields: { ...fields, ...c.fields } };
     } else if (c.op === 'task-link' && typeof c.key === 'string' && c.noteRevision) {
       change = { ...base, action: 'attach', source: { key: c.key, revision: c.noteRevision } };
