@@ -2,7 +2,7 @@ import { note } from './note.js';
 import { draw } from './drawing.js';
 import type { Database } from './note.js';
 import { tasks } from './tasks.js';
-import { isId } from './taskModel.js';
+import { agentFields, isId } from './taskModel.js';
 import type { Board, Card, Fields, Mutation, Result } from './taskModel.js';
 
 export type Message = {
@@ -107,10 +107,10 @@ async function taskCommand(db: Database, owner: number, c: Command) {
   }
   let change: Mutation;
   if (c.op === 'task-create') {
-    const allowed = ['title', 'project', 'description', 'dueAt'];
+    const allowed = ['title', 'project', 'description', 'dueAt', 'repeat'];
     if (!c.fields?.title || Object.keys(c.fields).some(k => !allowed.includes(k))) return invalid;
     change = { action: 'create', id: c.request, title: c.fields.title, dueAt: c.fields.dueAt,
-      project: c.fields.project, description: c.fields.description };
+      project: c.fields.project, description: c.fields.description, repeat: c.fields.repeat };
   } else {
     if (!isId(c.id)) return invalid;
     const card = await tasks(db, owner, { action: 'read', id: c.id }) as Card | null;
@@ -119,12 +119,9 @@ async function taskCommand(db: Database, owner: number, c: Command) {
     if (c.revision !== card.revision) return conflict;
     const base = { id: c.id, revision: c.revision, operation: c.request };
     if (c.op === 'task-edit') {
-      const { title, description, status, project, milestones, proof } = card;
-      const fields = { title, description, status, project, milestones, proof, dueAt: card.dueAt };
-      if (!c.fields || !Object.keys(c.fields).length ||
-          Object.keys(c.fields).some(k => !Object.hasOwn(fields, k))) return invalid;
-      if (card.reminder && c.fields.dueAt !== undefined && c.fields.dueAt !== card.dueAt) return invalid;
-      change = { ...base, action: 'edit', fields: { ...fields, ...c.fields } };
+      const fields = c.fields && agentFields(card, c.fields);
+      if (!fields) return invalid;
+      change = { ...base, action: 'edit', fields };
     } else if (c.op === 'task-link' && typeof c.key === 'string' && c.noteRevision) {
       change = { ...base, action: 'attach', source: { key: c.key, revision: c.noteRevision } };
     } else if (c.op === 'task-unlink' && typeof c.key === 'string' && c.linkRevision) {
@@ -133,7 +130,8 @@ async function taskCommand(db: Database, owner: number, c: Command) {
   }
   const result = await tasks(db, owner, change) as Result;
   if (!result.ok || !result.card) return result;
-  return { id: result.card.id, number: result.card.number, revision: result.card.revision };
+  const { id, number, revision, nextId } = result.card;
+  return { id, number, revision, nextId };
 }
 
 export function directSender(m: Message) {

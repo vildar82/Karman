@@ -1,5 +1,11 @@
 export const taskLabels = {
   ru: {
+    repeat: 'Повтор', noRepeat: 'Не повторять', daily: 'Ежедневно', weekly: 'Еженедельно', monthly: 'Ежемесячно',
+    interval: 'Интервал', weekdays: 'Дни недели', every: 'Раз в', nextDue: 'Следующий срок',
+    override: 'Задать следующий срок', resetNext: 'Вернуть расчёт по правилу', successor: 'Следующая задача',
+    seriesHelp: 'После завершения новая задача появится во «Входящих». Вложения останутся в этой карточке.',
+    invalidRepeat: 'Укажите интервал от 1 до 365 и следующий срок позже текущего.',
+    missed: 'Время напоминания прошло до создания задачи. Оно пропущено.',
     due: 'Срок', soon: 'В ближайшие 24 ч', overdue: 'Просрочено', local: 'Местное время',
     remind: 'Напомнить в Telegram', off: 'Не напоминать', atDue: 'В срок', quarter: 'За 15 минут',
     hour: 'За час', day: 'За 24 часа', paused: 'В архиве напоминания приостановлены.',
@@ -34,10 +40,16 @@ export const taskLabels = {
     limit: 'В работе уже две задачи. Сначала перенесите одну из них в другой раздел.',
     invalid: 'Проверьте название задачи и подтверждение результата для архива.',
     latest: 'Загрузить актуальную', copy: 'Создать копию во «Входящих»', unlinked: 'Создать без связи',
-    copied: 'Скопировать поля во «Входящие» без напоминаний, связей и истории завершений?',
+    copied: 'Скопировать поля во «Входящие» без повторов, напоминаний, связей и истории завершений?',
     updated: 'Изменено', board: 'Все задачи', linkedTasks: 'Задачи заметки', chosen: 'Выделенный фрагмент',
   },
   en: {
+    repeat: 'Repeat', noRepeat: 'Do not repeat', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly',
+    interval: 'Interval', weekdays: 'Days of the week', every: 'Every', nextDue: 'Next deadline',
+    override: 'Set next deadline', resetNext: 'Use calculated deadline', successor: 'Next task',
+    seriesHelp: 'Completing this task creates a new task in Inbox. Attachments stay on this card.',
+    invalidRepeat: 'Enter an interval from 1 to 365 and a next deadline after the current one.',
+    missed: 'The reminder was skipped because its time had passed when the task was created.',
     due: 'Due', soon: 'Due within 24 hours', overdue: 'Overdue', local: 'Local time',
     remind: 'Remind me in Telegram', off: 'No reminder', atDue: 'At deadline', quarter: '15 minutes before',
     hour: '1 hour before', day: '24 hours before', paused: 'Reminders are paused in Archive.',
@@ -72,7 +84,7 @@ export const taskLabels = {
     limit: 'Two tasks are already in progress. Move one to another section first.',
     invalid: 'Check the title and provide evidence when archiving a task.',
     latest: 'Load latest', copy: 'Create a copy in Inbox', unlinked: 'Create without link',
-    copied: 'Copy the fields to Inbox without reminders, links or completion history?',
+    copied: 'Copy the fields to Inbox without repeats, reminders, links or completion history?',
     updated: 'Updated', board: 'All tasks', linkedTasks: 'Note tasks', chosen: 'Selected fragment',
   },
 };

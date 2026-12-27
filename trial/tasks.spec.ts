@@ -237,6 +237,70 @@ test('editing existing text preserves unseen reminder fields even with the previ
 test.describe('local deadlines', () => {
   test.use({ timezoneId: 'America/New_York', viewport: { width: 320, height: 740 } });
 
+  test('a series survives a lost response and opens the next linked card on a narrow phone', async ({ page }) => {
+    const { button, title, dialog, board, remote } = await setup(page);
+    await button('Первый рисунок').click();
+    await button('Задачи').click();
+    await button('Создать задачу').click();
+    await title.fill('Полив');
+    await page.getByLabel(/Срок ·/).fill('2032-01-05T09:00');
+    await page.getByRole('combobox', { name: 'Повтор' }).selectOption('week');
+    await page.getByLabel('Интервал').fill('2');
+    await button('пн').click();
+    await button('ср').click();
+    await expect(dialog.getByText(/Вложения останутся/)).toBeVisible();
+    await button('Задать следующий срок').click();
+    await page.getByLabel(/Следующий срок ·/).fill('2032-01-12T09:30');
+    await expect(page.getByLabel(/Следующий срок ·/)).toHaveValue('2032-01-12T09:30');
+    expect(await dialog.locator('.task-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/repeat-mobile.png' });
+    await button('Создать').click();
+    await expect(dialog.locator('.task-deadline')).toContainText('2 недели');
+    await button('Изменить').click();
+    await page.getByLabel('Раздел').selectOption('archive');
+    await page.getByLabel('Подтверждение результата').fill('Готово');
+    remote.dropResponse = true;
+    await button('Сохранить').click();
+    await button('Повторить').click();
+    await button('Следующая задача · #2').click();
+    await expect(dialog.getByRole('heading', { name: '#2' })).toBeVisible();
+    await expect(dialog.locator('.task-deadline')).toContainText('09:30');
+    const pair = (await board()).tasks;
+    expect(pair).toHaveLength(2);
+    expect(pair.find(t => t.status === 'inbox')).toMatchObject({ dueAt: Date.UTC(2032, 0, 12, 14, 30),
+      repeat: { zone: 'America/New_York', interval: 2, weekdays: [1, 3] }, links: [{ key: 'first:drawing' }] });
+    await button('К задачам').click();
+    await expect(dialog.locator('.task-row')).toHaveCount(2);
+    await dialog.locator('.task-row').filter({ hasText: '#2' }).click();
+    await button('Изменить').click();
+    await page.getByRole('combobox', { name: 'Повтор' }).selectOption('');
+    await button('Сохранить').click();
+    await expect(dialog.locator('h1')).toBeVisible();
+    expect((await board()).tasks.find(t => t.number === 2)?.repeat).toBeUndefined();
+    await dialog.locator('.task-link button').first().click();
+    await expect(dialog).not.toBeVisible();
+  });
+
+  test('shows an English monthly rule, rejects a bad interval and clears it with the due date', async ({ page }) => {
+    const { button, board } = await setup(page, 'en');
+    await page.evaluate('window.light()');
+    await button('Tasks').click();
+    await button('+ Task').click();
+    await page.getByLabel('Task title').fill('Review');
+    await page.getByLabel(/Due ·/).fill('2032-01-31T09:00');
+    await page.getByRole('combobox', { name: 'Repeat' }).selectOption('month');
+    await page.getByLabel('Interval').fill('0');
+    await expect(button('Create')).toBeDisabled();
+    await page.getByLabel('Interval').fill('1');
+    await button('Create').click();
+    await expect(page.locator('.task-reading')).toContainText('Feb 29');
+    await button('Edit').click();
+    await page.getByLabel(/Due ·/).fill('');
+    await button('Save').click();
+    await expect(page.locator('.task-reading')).toBeVisible();
+    expect((await board()).tasks[0].repeat).toBeUndefined();
+  });
+
   test('saves only after permission, opens one card from Telegram and removes its reminder', async ({ page }) => {
     const { button, board, title, db, remote, dialog } = await setup(page);
     await page.clock.setFixedTime(new Date('2032-12-31T23:00:00Z'));

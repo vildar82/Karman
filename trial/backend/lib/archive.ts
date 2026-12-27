@@ -11,7 +11,7 @@ export type BackupRequest =
   | { action: 'upload'; digest: string; offset: number; part: string }
   | { action: 'restore'; id: string; digest: string; language: 'ru' | 'en' };
 export type Archive = {
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   account: string;
   created: number;
   notes: { key: string; title: string | null; revision: number; updated: number | null; content: string;
@@ -67,7 +67,7 @@ function checkEntry(entry: { files?: StoredFile[] }, fields: string, version: nu
   const { files, ...rest } = entry;
   shape(rest, fields);
   if (files === undefined) return;
-  check(version === 3 && Array.isArray(files) && files.length > 0 && files.length <= fileLimit);
+  check(version >= 3 && Array.isArray(files) && files.length > 0 && files.length <= fileLimit);
   const ids = new Set<string>();
   for (const file of files) {
     check(validFile(file));
@@ -82,7 +82,7 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
   // SQLite reads the first duplicate property, JSON.parse the last. Require the writer's representation.
   check(JSON.stringify(data) === payload);
   shape(data, 'account created notes tasks version');
-  check([1, 2, 3].includes(data.version) && positive(data.created) && typeof data.account === 'string' &&
+  check([1, 2, 3, 4].includes(data.version) && positive(data.created) && typeof data.account === 'string' &&
     Array.isArray(data.notes) && Array.isArray(data.tasks));
   const keys = new Set<string>();
   let first = false;
@@ -101,6 +101,7 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
   }
   const ids = new Set<string>();
   const numbers = new Set<number>();
+  let hasSeries = false;
   for (const t of data.tasks) {
     checkEntry(t, 'details id links number project revision status title updated', data.version);
     check(isId(t.id) && positive(t.revision) && positive(t.number) && positive(t.updated) && Array.isArray(t.links));
@@ -109,8 +110,12 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
     check(typeof t.details === 'string');
     const details = JSON.parse(t.details);
     check(JSON.stringify(details) === t.details);
-    const { dueAt, reminder, ...original } = details;
+    const { dueAt, reminder, repeat, nextId, ...original } = details;
     shape(original, 'completed created description history milestones proof');
+    if (repeat !== undefined || nextId !== undefined) {
+      check(data.version === 4 && repeat !== null && (nextId === undefined || isId(nextId)));
+      hasSeries = true;
+    }
     check(dueAt !== null && reminder !== null);
     if (data.version === 1) check(dueAt === undefined && reminder === undefined);
     check(validMutation({ action: 'edit', id: t.id, operation: t.id, revision: t.revision,
@@ -130,5 +135,6 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
     }
   }
   if (data.version === 3) check(data.notes.some(n => n.files) || data.tasks.some(t => t.files));
+  if (data.version === 4) check(hasSeries);
   return data;
 }

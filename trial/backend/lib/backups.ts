@@ -41,6 +41,9 @@ async function load(db: Database, owner: number, id: string) {
 const filePatch = "CASE WHEN files IS NULL THEN '{}' ELSE json_object('files',json(files)) END";
 const capture = `INSERT INTO snapshots (owner,id,created,digest,payload)
   SELECT :owner,:id,:now,'',json_object('version',CASE WHEN EXISTS (
+    SELECT 1 FROM task_cards WHERE owner=:owner AND deleted=0
+      AND (json_extract(details,'$.repeat') IS NOT NULL OR json_extract(details,'$.nextId') IS NOT NULL)
+  ) THEN 4 WHEN EXISTS (
     SELECT 1 FROM task_cards WHERE owner=:owner AND deleted=0 AND files IS NOT NULL
     UNION ALL SELECT 1 FROM notes WHERE owner=:owner AND deleted IS NULL AND files IS NOT NULL
     UNION ALL SELECT 1 FROM trial_notes WHERE owner=:owner AND deleted IS NULL AND files IS NOT NULL
