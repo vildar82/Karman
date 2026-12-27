@@ -28,6 +28,10 @@ function failure(error: unknown, attempt: number) {
   return { state: 'retry', retry: Date.now() + seconds * 1000 };
 }
 
+export function taskButton(id: string, ru: boolean) {
+  return { text: ru ? 'Открыть задачу' : 'Open task', url: 'https://t.me/karman_notes_bot?startapp=task_' + id };
+}
+
 export async function deliver(db: Database, send: Send) {
   const rows = await db.all(due, { ':now': Date.now() }) as Candidate[];
   for (const row of rows) {
@@ -48,8 +52,7 @@ export async function deliver(db: Database, send: Send) {
       await send({
         chat_id: owner, protect_content: true, link_preview_options: { is_disabled: true },
         text: (ru ? '⏰ Задача #' : '⏰ Task #') + row.number + ' · ' + row.title,
-        reply_markup: { inline_keyboard: [[{ text: ru ? 'Открыть задачу' : 'Open task',
-          url: 'https://t.me/karman_notes_bot?startapp=task_' + id }]] },
+        reply_markup: { inline_keyboard: [[taskButton(id, ru)]] },
       });
       outcome = { state: 'sent' };
     } catch (error) {

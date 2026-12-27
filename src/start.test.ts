@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { api } from 'sdk';
 import message from '../trial/backend/handlers/message';
 
-vi.mock('sdk', () => ({ api: { sendMessage: vi.fn() } }));
+vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn() } }));
 
 const send = vi.mocked(api.sendMessage);
 const chat = { id: 123 };
@@ -25,6 +25,8 @@ test.each([
     reply_markup: { inline_keyboard: [[{ text: label, url: 'https://t.me/karman_notes_bot?startapp' }]] },
   });
   expect(payload.text.length).toBeLessThan(1024);
+  expect(payload.text).toContain(language_code?.startsWith('ru') ? 'Первая строка' : 'first line');
+  expect(payload.text).toContain('Markdown');
   expect(payload.text).toContain('Telegram CLI (tgcloud)');
   expect(payload.text).not.toContain('example');
 });
