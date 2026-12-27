@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Excalidraw } from '@excalidraw/excalidraw';
+import { canvasOptions } from '../src/notes/canvas';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { Trash, type TrashTarget, useTrashNotice } from '../src/Trash';
 import type { TrashItem } from './backend/lib/taskModel';
@@ -223,7 +224,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor, shared, inbox }
       <Excalidraw excalidrawAPI={links.setApi} theme={theme} langCode={language === 'ru' ? 'ru-RU' : 'en'}
         viewModeEnabled={readOnly ? true : undefined} validateEmbeddable={access ? false : undefined}
         initialData={{ elements, scrollToContent: true }} onChange={change}
-        UIOptions={{ tools: { image: false } }} />
+        UIOptions={canvasOptions} />
     </main>
   </div>;
 }
