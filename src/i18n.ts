@@ -1,5 +1,16 @@
 export type Language = 'ru' | 'en';
 
+export const saveLabels = {
+  ru: {
+    saving: 'Сохраняем…', saved: 'Сохранено', failed: 'Не удалось сохранить',
+    conflict: 'Заметка изменена или удалена. Автосохранение приостановлено.',
+  },
+  en: {
+    saving: 'Saving…', saved: 'Saved', failed: 'Could not save the note',
+    conflict: 'Note changed or deleted. Autosave paused.',
+  },
+};
+
 type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 
 interface Messages {

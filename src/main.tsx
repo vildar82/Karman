@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { getLanguage, messages } from './i18n';
 import './styles.css';
+import './notes/editor.css';
 
 const language = getLanguage(
   navigator.language,

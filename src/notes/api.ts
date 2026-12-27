@@ -17,6 +17,8 @@ export interface Note {
   document: NoteDocument;
 }
 
+export class NoteConflict extends Error {}
+
 export interface NotesApi {
   list(query?: string): Note[];
   get(id: string): Note | undefined;
@@ -84,9 +86,9 @@ export function createBrowserNotesApi(storage: Storage): NotesApi {
     save: (id, document, title, expectedRevision) => {
       const notes = read();
       const index = notes.findIndex((note) => !note.deleted && note.id === id);
-      if (index < 0) throw new Error('Note not found');
+      if (index < 0) throw new NoteConflict('Note not found');
       const previous = notes[index];
-      if (expectedRevision !== undefined && previous.revision !== expectedRevision) throw Error('Conflict');
+      if (expectedRevision !== undefined && previous.revision !== expectedRevision) throw new NoteConflict('Conflict');
       const note = { ...previous, title: title ?? previous.title, document,
         updatedAt: timestamp(notes), revision: previous.revision + 1 };
       notes[index] = note;
