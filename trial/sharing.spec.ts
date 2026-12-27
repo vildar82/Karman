@@ -6,7 +6,9 @@ import type { Board, Card, TaskRequest } from './backend/lib/taskModel.js';
 import { tasks } from './backend/lib/tasks.js';
 import { database, uploadCache } from './testDatabase.js';
 import { draw } from './backend/lib/drawing.js';
-import { checkCut, checkDuplicate, checkWholeCut, drawDiagram } from '../e2e/diagram.js';
+import {
+  checkCut, checkDetach, checkDuplicate, checkLayout, checkWholeCut, drawDiagram, longCaption,
+} from '../e2e/diagram.js';
 
 const owner = 71;
 const recipient = 82;
@@ -163,7 +165,7 @@ test('opening saved text as owner or shared editor leaves its revision and conte
   }
 });
 
-for (const action of ['Cut', 'whole Cut', 'Duplicate', 'shared Ctrl+D']) {
+for (const action of ['Cut', 'whole Cut', 'Duplicate', 'shared Ctrl+D', 'detach and Undo']) {
   test(`diagram bindings after ${action}`, async ({ page }) => {
     const db = database();
     const id = crypto.randomUUID();
@@ -176,30 +178,27 @@ for (const action of ['Cut', 'whole Cut', 'Duplicate', 'shared Ctrl+D']) {
       await sharing(db, recipient, { action: 'accept', token: token! });
       await sharing(db, owner, { ...target, action: 'approve', recipient, handle: handle! });
     }
+    if (action === 'detach and Undo') await page.clock.install();
     const button = await client(page, db, shared ? recipient : owner, 'en');
     await page.setViewportSize({ width: 1280, height: 800 });
     if (shared) await button('Shared with me').click();
     await page.getByText('Plan', { exact: true }).click();
     await drawDiagram(page);
-    const read = async () => {
-      const row = await note(db, owner, { action: 'open', id }) as { content: string };
-      return JSON.parse(row.content).elements;
-    };
+    const open = async () => await note(db, owner, { action: 'open', id }) as { content: string; revision: number };
+    const read = async () => JSON.parse((await open()).content).elements;
     if (action === 'Cut') await checkCut(page, read, 'menu');
     else if (action === 'whole Cut') await checkWholeCut(page, read);
+    else if (action === 'detach and Undo') await checkDetach(page, read, async () => (await open()).revision, true);
     else await checkDuplicate(page, read, shared ? 'keyboard' : 'button', shared);
   });
 }
 
 for (const first of [false, true]) {
-  test(`diagram deletion and Undo in ${first ? 'first drawing' : 'shared editor'}`, async ({ page }) => {
+  const targetName = first ? 'first drawing' : 'shared editor';
+  async function openDrawing(page: Page, items: unknown[]) {
     const db = database();
     const id = crypto.randomUUID();
-    await draw(db, owner, { request: id, title: 'Plan', revision: 0, items: [
-      ['diamond', 'a', 0, 0, 160, 100, 'A', 16, '#d6f6ec', null, null],
-      ['ellipse', 'b', 320, 0, 160, 100, 'B', 16, '#e6f0ff', null, null],
-      ['arrow', 'a', 'b', 'Next', 16, null, null],
-    ] });
+    await draw(db, owner, { request: id, title: 'Plan', revision: 0, items });
     const read = async (legacy: boolean) => {
       const result = await note(db, owner, { action: legacy ? 'load' : 'open', id }) as { content: string };
       return JSON.parse(result.content).elements;
@@ -219,6 +218,22 @@ for (const first of [false, true]) {
     await page.setViewportSize({ width: 1180, height: 780 });
     if (!first) await button('Shared with me').click();
     await page.getByText(first ? 'Первый рисунок' : 'Plan', { exact: true }).click();
+    await expect(page.locator('canvas.interactive')).toBeVisible();
+    return { button, read: () => read(first), original };
+  }
+
+  test(`diagram Undo restores the caption and arrow gap in ${targetName}`, async ({ page }) => {
+    const { read } = await openDrawing(page, longCaption);
+    await checkLayout(page, read, 'nudge', true);
+    await checkLayout(page, read, first ? 'move' : 'delete', true);
+  });
+
+  test(`diagram deletion and Undo in ${targetName}`, async ({ page }) => {
+    const { button, read, original } = await openDrawing(page, [
+      ['diamond', 'a', 0, 0, 160, 100, 'A', 16, '#d6f6ec', null, null],
+      ['ellipse', 'b', 320, 0, 160, 100, 'B', 16, '#e6f0ff', null, null],
+      ['arrow', 'a', 'b', 'Next', 16, null, null],
+    ]);
     await expect(page.getByRole('radio', { name: first ? 'Ромб' : 'Diamond', exact: true })).toBeAttached();
     await expect(page.getByRole('radio', { name: first ? 'Линия' : 'Line', exact: true })).toBeAttached();
     await expect(button(first ? 'Вложения' : 'Attachments')).toBeVisible();
@@ -230,9 +245,9 @@ for (const first of [false, true]) {
     if (first) await page.locator('label').filter({ has: page.getByRole('radio', { name: 'Ластик' }) }).click();
     await canvas.click({ position });
     if (!first) await page.keyboard.press('Delete');
-    await expect.poll(() => read(first)).toMatchObject([{ id: original[2].id }, { id: original[3].id }]);
+    await expect.poll(read).toMatchObject([{ id: original[2].id }, { id: original[3].id }]);
     await button(first ? 'Шаг назад' : 'Undo').click();
-    await expect.poll(() => read(first)).toMatchObject([
+    await expect.poll(read).toMatchObject([
       { id: original[0].id }, { containerId: original[0].id }, { id: original[2].id }, { containerId: original[2].id },
       { startBinding: { elementId: original[0].id }, endBinding: { elementId: original[2].id } },
       { containerId: original[4].id, text: 'Next' },

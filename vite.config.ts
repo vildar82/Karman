@@ -1,11 +1,12 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
-// Excalidraw 0.18.1 commits history before onChange. Extend the native delete and eraser
-// commands in memory, before they collect captions, repair bindings and record a single undo.
+// Excalidraw 0.18.1 commits history before onChange. Patch the native commands
+// in memory where they update bindings and record undo steps.
 // Both the dev optimizer and production build must recognize the pinned package.
 const excalidrawCanvas = {
-  name: 'karman-excalidraw-0.18.1-bindings',
+  // Change the plugin name with the hooks to invalidate the dev prebundle.
+  name: 'karman-excalidraw-0.18.1-history',
   transform(code: string, id: string) {
     const entry = id.replaceAll('\\', '/').match(/\/@excalidraw\/excalidraw\/dist\/(dev|prod)\/([^/]+)\.js$/);
     if (!entry) return;
@@ -31,10 +32,13 @@ const excalidrawCanvas = {
         const layout = new Map(${changed});
         for (const arrow of ${changed}.values()) {
           if (arrow.type !== "arrow") continue;
-          layout.delete(arrow.id);
-          layout.delete(arrow.startBinding?.elementId);
-          layout.delete(arrow.endBinding?.elementId);
-          for (const label of arrow.boundElements ?? []) layout.delete(label.id);
+          for (const id of [arrow.id, arrow.startBinding?.elementId, arrow.endBinding?.elementId]) {
+            if (!id) continue;
+            layout.delete(id);
+            for (const link of ${scene}.get(id)?.boundElements ?? []) {
+              if (link.type === "text") layout.delete(link.id);
+            }
+          }
         }
         ${change}.redrawTextBoundingBoxes(${scene},layout)`);
       replace(`${change}.redrawBoundArrows(${args})`, `${change}.redrawBoundArrows(${scene},layout)`);
@@ -42,6 +46,25 @@ const excalidrawCanvas = {
     }
     if (entry[2] !== 'index') return;
     if (!code.includes(`./${core}.js`)) throw Error(error);
+
+    // Pointer-up has applied both endpoint commands. Keep the selection, but
+    // don't let the next pointer-down replay those commands over an Undo.
+    const selection = prod ? '...b,selectedPointsIndices:null'
+      : '...linearElementEditor,\n                selectedPointsIndices: null';
+    replace(selection, selection + ',startBindingElement:"keep",endBindingElement:"keep"');
+
+    // A held key produces many moves. Record one step on release, only if the
+    // editor actually moved a selection (not a caret or a flowchart cursor).
+    const key = prod ? 't.key' : 'event.key';
+    const loop = prod ? 'a.forEach(p=>{' : 'selectedElements.forEach((element) => {';
+    const move = prod ? 'P(p,{x:p.x+m,y:p.y+d},!1),' : '\n            mutateElement(';
+    replace(loop + move, `${loop}this.karmanNudgeKey = ${key};${move}`);
+    const release = prod ? 'an(t.key)&&(' : 'if (isArrowKey(event.key)) {';
+    const bind = prod ? 'cn(this.scene.getSelectedElements(this.state).filter(he),'
+      : '\n        bindOrUnbindLinearElements(';
+    const capture = `this.karmanNudgeKey === ${key} &&
+      (this.karmanNudgeKey = null, this.store.shouldCaptureIncrement())`;
+    replace(release + bind, release + capture + (prod ? ',' : ';') + bind);
 
     const erase = 'this.props.UIOptions.erase(this.scene.getNonDeletedElements(),this.elementsPendingErasure);';
     const removed = 'e=>e.isDeleted && this.scene.getNonDeletedElementsMap().has(e.id)';
