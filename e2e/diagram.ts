@@ -7,16 +7,23 @@ export async function drag(page: Page, x: number, y: number, dx: number, dy: num
   const box = (await page.locator('canvas.interactive').boundingBox())!;
   await page.mouse.move(box.x + x, box.y + y);
   await page.mouse.down();
-  await page.mouse.move(box.x + x + dx, box.y + y + dy, { steps: 10 });
+  // Excalidraw samples the first move per frame. Give the final point its own frame.
+  await page.mouse.move(box.x + x + dx * 0.9, box.y + y + dy * 0.9, { steps: 9 });
+  await page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(resolve)));
+  await page.mouse.move(box.x + x + dx, box.y + y + dy);
   await page.mouse.up();
+}
+
+export async function captureClipboard(page: Page) {
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async value => { window.sessionStorage.setItem('test-clipboard', value); };
+  });
 }
 
 export async function drawDiagram(page: Page) {
   const canvas = page.locator('canvas.interactive');
   await expect(canvas).toBeVisible();
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = async value => { window.sessionStorage.setItem('test-clipboard', value); };
-  });
+  await captureClipboard(page);
   await page.locator('label').filter({ has: page.getByRole('radio', { name: 'Rectangle' }) }).click();
   await drag(page, 385, 180, 170, 112);
   await page.keyboard.press('o');
@@ -43,7 +50,7 @@ async function copied(page: Page): Promise<ExcalidrawElement[]> {
   return page.evaluate(() => JSON.parse(sessionStorage.getItem('test-clipboard')!).elements);
 }
 
-async function copyScene(page: Page) {
+export async function copyScene(page: Page) {
   await page.locator('canvas.interactive').click({ position: { x: 340, y: 140 } });
   await page.evaluate(() => sessionStorage.removeItem('test-clipboard'));
   await page.keyboard.press('Control+a');
@@ -51,13 +58,78 @@ async function copyScene(page: Page) {
   return copied(page);
 }
 
-function geometry(scene: ExcalidrawElement[]) {
+export function geometry(scene: ExcalidrawElement[]) {
   return scene.map(e => ({
     id: e.id, type: e.type, x: e.x, y: e.y, width: e.width, height: e.height, angle: e.angle,
     bound: e.boundElements?.map(b => b.id).sort() ?? [],
     ...e.type === 'arrow' && { points: e.points, start: e.startBinding, end: e.endBinding },
-    ...e.type === 'text' && { text: e.text, container: e.containerId },
+    ...e.type === 'text' && { text: e.text, originalText: e.originalText, container: e.containerId },
   }));
+}
+
+export const longCaption = [
+  ['rectangle', 'a', 310, 120, 160, 30, 'WWWW 8888 WWWW', 16, '#d6f6ec', null, null],
+  ['diamond', 'c', 310, 380, 160, 100, 'Aux', 16, '#e6f0ff', null, null],
+  ['arrow', 'c', 'a', 'In', 16, null, null],
+];
+
+export async function checkLayout(page: Page, read: ReadScene, action: 'move' | 'delete' | 'nudge', centered = false) {
+  const original = await read();
+  const [shape, , diamond, , arrow] = original;
+  expect(shape).toMatchObject({ height: 30, width: 160 });
+  if (arrow.type !== 'arrow') throw Error('Missing connector');
+  expect(arrow.y + arrow.points.at(-1)![1] - shape.y - shape.height).toBe(6);
+  const canvas = page.locator('canvas.interactive');
+  const box = (await canvas.boundingBox())!;
+  const left = centered ? (box.width - shape.width) / 2 : shape.x;
+  const top = centered ? (box.height - (diamond.y + diamond.height - shape.y)) / 2 : shape.y;
+  const x = left + 20, y = top + shape.height / 2;
+  if (action === 'move') await drag(page, x, y, 0, 46);
+  else {
+    await canvas.click({ position: { x, y } });
+    await page.keyboard.press(action === 'delete' ? 'Delete' : 'Shift+ArrowDown');
+  }
+  if (action === 'delete') await expect.poll(read).toHaveLength(2);
+  else await expect.poll(async () => (await read())[0].y).toBe(shape.y + (action === 'move' ? 46 : 5));
+  const after = geometry(await read());
+  const current = async () => geometry(await read());
+  await page.keyboard.press('Control+z');
+  await expect.poll(current).toEqual(geometry(original));
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(current).toEqual(after);
+  await page.keyboard.press('Control+z');
+  await expect.poll(current).toEqual(geometry(original));
+}
+
+export async function checkDetach(page: Page, read: ReadScene, revision: () => Promise<number>, buttons = false) {
+  const original = geometry(await read());
+  const canvas = page.locator('canvas.interactive');
+  const undo = () => buttons ? page.getByRole('button', { name: 'Undo', exact: true }).click()
+    : page.keyboard.press('Control+z');
+  await canvas.click({ position: { x: 595, y: 236 } });
+  await drag(page, 562, 236, 55, -120);
+  await undo();
+  await expect(page.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled();
+  await expect(page.locator('.editor-header [role=status]')).toHaveText('Saved');
+  expect(geometry(await read())).toEqual(original);
+  const restored = await revision();
+  await canvas.click({ position: { x: 300, y: 90 } });
+  // Advance past autosave even when the click should leave the document clean.
+  await page.clock.fastForward(1000);
+  await expect(page.locator('.editor-header [role=status]')).toHaveText('Saved');
+  expect(await revision()).toBe(restored);
+  expect(geometry(await read())).toEqual(original);
+  if (buttons) await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  else await page.keyboard.press('Control+Shift+z');
+  await expect.poll(async () => (await read())[2]).toMatchObject({ startBinding: null, y: 116 });
+  await undo();
+  await expect.poll(async () => geometry(await read())).toEqual(original);
+  await drag(page, 385, 215, 0, 190);
+  await expect.poll(async () => (await read())[0].y).toBe(370);
+  const [from, to, arrow] = await read();
+  expect(arrow.y).toBeGreaterThan(330);
+  expect(arrow).toMatchObject({ startBinding: { elementId: from.id }, endBinding: { elementId: to.id } });
+  expect(from.boundElements).toEqual([{ id: arrow.id, type: 'arrow' }]);
 }
 
 export async function checkDuplicate(page: Page, read: ReadScene, method: 'keyboard' | 'button', shared = false) {

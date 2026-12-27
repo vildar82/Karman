@@ -3,15 +3,16 @@ import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { draw } from '../trial/backend/lib/drawing';
 import { note } from '../trial/backend/lib/note';
 import { database } from '../trial/testDatabase';
-import { checkCut, checkDuplicate, checkWholeCut, drag, drawDiagram } from './diagram';
+import {
+  captureClipboard, checkCut, checkDetach, checkDuplicate, checkLayout, checkWholeCut, copyScene, drag, drawDiagram,
+  geometry, longCaption,
+} from './diagram';
 
 test.use({ locale: 'en-US' });
 
-async function openDiagram(page: Page, group = false) {
-  const db = database();
-  const id = crypto.randomUUID();
+function openDiagram(page: Page, group = false) {
   const pair = group ? 'pair' : null;
-  await draw(db, 1, { request: id, title: 'Plan', revision: 0, items: [
+  return openItems(page, [
     ['rectangle', 'a', 320, 160, 140, 100, 'A', 20, '#d6f6ec', null, pair],
     ['ellipse', 'b', 660, 160, 140, 100, 'B', 20, '#e6f0ff', null, null],
     ['diamond', 'c', 320, 410, 140, 100, null, 20, '#e6f0ff', null, pair],
@@ -19,7 +20,13 @@ async function openDiagram(page: Page, group = false) {
     ['arrow', 'c', 'a', null, 16, null, null],
     ['arrow', 'b', 'c', null, 16, null, null],
     ['line', 640, 430, 790, 430, null, null],
-  ] });
+  ]);
+}
+
+async function openItems(page: Page, items: unknown[]) {
+  const db = database();
+  const id = crypto.randomUUID();
+  await draw(db, 1, { request: id, title: 'Plan', revision: 0, items });
   const row = await note(db, 1, { action: 'open', id }) as { content: string };
   const document = JSON.parse(row.content);
   await page.goto('/');
@@ -102,6 +109,65 @@ async function newDiagram(page: Page) {
   await page.locator('.editor-header input').fill('Plan');
   await drawDiagram(page);
 }
+
+for (const action of ['move', 'delete'] as const) {
+  test(`Undo restores draw caption and arrow gap after ${action} and reopening`, async ({ page }) => {
+    const original = await openItems(page, longCaption);
+    await checkLayout(page, () => scene(page), action);
+    await page.getByRole('button', { name: 'Back to notes' }).click();
+    await page.getByRole('button', { name: 'Plan', exact: true }).click();
+    await captureClipboard(page);
+    expect(geometry(await copyScene(page))).toEqual(geometry(original));
+  });
+}
+
+test('Undo after detaching an arrow survives a blank click without a new revision', async ({ page }) => {
+  await page.clock.install();
+  await newDiagram(page);
+  await checkDetach(page, () => scene(page),
+    () => page.evaluate(() => JSON.parse(localStorage.getItem('karman.notes.v1')!)[0].revision));
+});
+
+for (const group of [false, true]) {
+  test(`Undo records one step per arrow key release on a saved ${group ? 'group' : 'rectangle'}`, async ({ page }) => {
+    const items = [['rectangle', 'a', 320, 148, 140, 100, null, 20, '#d6f6ec', null, group ? 'pair' : null]];
+    if (group) items.push(['rectangle', 'b', 620, 148, 140, 100, null, 20, '#d6f6ec', null, 'pair']);
+    const original = await openItems(page, items);
+    const current = async () => geometry(await scene(page));
+    for (const [key, step] of [['Shift+ArrowDown', 5], ['ArrowDown', 1], ['held', 3]] as const) {
+      await page.locator('canvas.interactive').click({ position: { x: original[0].x + 20, y: 200 } });
+      if (key === 'held') {
+        for (let i = 0; i < step; i++) await page.keyboard.down('ArrowDown');
+        await page.keyboard.up('ArrowDown');
+      } else await page.keyboard.press(key);
+      const moved = geometry(original).map(e => ({ ...e, y: e.y + step }));
+      await expect.poll(current).toEqual(moved);
+      await page.keyboard.press('Control+z');
+      await expect.poll(current).toEqual(geometry(original));
+      await page.keyboard.press('Control+Shift+z');
+      await expect.poll(current).toEqual(moved);
+      await page.keyboard.press('Control+z');
+      await expect.poll(current).toEqual(geometry(original));
+    }
+  });
+}
+
+test('arrow keys select and navigate editable text without moving its shape', async ({ page }) => {
+  const [shape] = await openDiagram(page);
+  await page.locator('canvas.interactive').dblclick({ position: { x: shape.x + 50, y: shape.y + 50 } });
+  const text = page.locator('textarea');
+  await text.fill('АБВ');
+  await text.press('Home');
+  await text.press('ArrowRight');
+  await text.press('Shift+ArrowRight');
+  await page.keyboard.insertText('Я');
+  await expect(text).toHaveValue('АЯВ');
+  await text.press('Escape');
+  await expect.poll(async () => (await scene(page))[1]).toMatchObject({ text: 'АЯВ' });
+  expect((await scene(page))[0]).toMatchObject({ x: shape.x, y: shape.y });
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await scene(page))[1]).toMatchObject({ text: 'A' });
+});
 
 test('Cut keeps the unselected arrow and Russian caption in the source note', async ({ page }) => {
   await newDiagram(page);
