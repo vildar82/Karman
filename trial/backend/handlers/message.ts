@@ -15,6 +15,7 @@ const ru = {
 • Нажмите «Создать заметку», добавьте текст или рисунок и дождитесь «Сохранено».
 • Откройте «Задачи» → «+ Задача». Чтобы связать задачу с заметкой, откройте в заметке «Задачи» → «Привязать задачу».
 • Ищите заметки по названию и тексту, а задачи — по номеру, названию или проекту.
+• Чтобы добавить фото или документ, откройте запись и нажмите «Вложения».
 • Удалённое можно вернуть из корзины в течение 30 дней.
 
 Как работать с агентом
@@ -37,6 +38,7 @@ Use the reply to open the task or move it to Trash. Never send tokens or passwor
 • Tap “Create note”, add text or a drawing and wait for “Saved”.
 • Open “Tasks” → “+ Task”. To link a task, open “Tasks” → “Link task” inside a note.
 • Search notes by title or text and tasks by number, title or project.
+• To add a photo or document, open the saved entry and tap Attachments.
 • Restore deleted items from Trash within 30 days.
 
 Working with an agent
@@ -51,6 +53,7 @@ Only the Karman administrator needs Telegram CLI (tgcloud).
 
 export default async function message(input: Message) {
   if (typeof input.text !== 'string' || !input.text.trim()) return;
+  if (input.from?.is_bot && (!input.text.startsWith('/k ') || input.from.id === (await api.getMe({})).id)) return;
   if (/^\/agents(?:@karman_notes_bot)?\s*$/i.test(input.text)) {
     const owner = directSender(input);
     if (owner && input.from?.is_bot === false) {

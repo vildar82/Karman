@@ -3,12 +3,19 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { api } from 'sdk';
 import message from '../trial/backend/handlers/message';
 
-vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn() } }));
+vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn(), getMe: async () => ({ id: 23 }) } }));
 
 const send = vi.mocked(api.sendMessage);
 const chat = { id: 123 };
 
 beforeEach(() => { send.mockClear(); });
+
+test('ignores bot echoes even when they look like commands', async () => {
+  for (const text of ['/start', '/k {}']) {
+    await message({ chat: { id: 23, type: 'private' }, text, from: { id: 23, is_bot: true }, message_id: 2 });
+  }
+  expect(send).not.toHaveBeenCalled();
+});
 
 test.each([
   ['/start', 'ru', 'Открыть Карман', 'Найди заметки про сад'],

@@ -2,7 +2,14 @@
 declare module 'sdk' {
   export const tasks: { enqueue(name: string, input: { after?: number }): Promise<void> };
   export const db: import('./lib/note.js').Database;
+  export const cache: import('./lib/attachments.js').UploadCache;
+  export class InputFile {
+    constructor(bytes: Uint8Array, filename: string, options: { type: string });
+  }
   export const api: {
+    getMe(params: object): Promise<{ id: number }>;
+    sendDocument(params: { chat_id: number; document: InputFile; disable_content_type_detection: boolean }):
+      Promise<unknown>;
     getChat(params: { chat_id: number }): Promise<{ id: number; username?: string }>;
     answerCallbackQuery(params: { callback_query_id: string; text: string }): Promise<unknown>;
     editMessageText(params: { chat_id: number; message_id: number; text: string }): Promise<unknown>;

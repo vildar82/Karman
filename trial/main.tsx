@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
@@ -16,11 +16,14 @@ import type { Board, Card, Result, TaskApi, TaskRequest } from './backend/lib/ta
 import type { Request } from './backend/lib/note';
 import { createSaves } from './saves';
 import { Backups } from './Backups';
+import { Attachments } from './Attachments';
+import type { FileRequest, FileResponse } from './backend/lib/attachments';
 import type { BackupRequest } from './backend/lib/archive';
 import type { Note, Status } from './saves';
 
 type Entry = { id: string; title: string | null; legacy: number; revision: number };
 type Theme = 'dark' | 'light';
+type Input = Request | TaskRequest | BackupRequest | FileRequest;
 type WebApp = {
   colorScheme: Theme;
   onEvent(event: 'themeChanged', handler: () => void): void;
@@ -32,7 +35,7 @@ type WebApp = {
   initDataUnsafe?: { start_param?: string; user?: { language_code?: string; allows_write_to_pm?: boolean } };
   requestWriteAccess?(callback: (allowed: boolean) => void): void;
   Serverless?: {
-    call(name: string, input: Request | TaskRequest | BackupRequest,
+    call(name: string, input: Input,
       done: (error: unknown, result: unknown) => void): void;
   };
 };
@@ -65,7 +68,7 @@ const labels = language === 'ru' ? {
   title: 'Title', copyTitle: 'Copy',
 };
 
-function call(input: Request | TaskRequest | BackupRequest, endpoint = 'note'): Promise<unknown> {
+function call(input: Input, endpoint = 'note'): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (!app?.Serverless) return reject(Error('SDK unavailable'));
     const timeout = setTimeout(() => reject(Error('Timeout')), 15000);
@@ -75,6 +78,14 @@ function call(input: Request | TaskRequest | BackupRequest, endpoint = 'note'): 
       else resolve(result);
     });
   });
+}
+
+const fileCall = (input: FileRequest) => call(input, 'attachments') as Promise<FileResponse>;
+
+function taskFiles(card: Card, changed: (revision: number) => void) {
+  return <Attachments key={card.id} language={language} title={'#' + card.number + ' · ' + card.title}
+    target={{ kind: 'task', id: card.id, revision: card.revision }} changed={changed}
+    call={fileCall} allowWrite={allowReminder} />;
 }
 
 const taskApi: TaskApi = {
@@ -109,6 +120,7 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
   const [title, setTitle] = useState(note.title);
   const [status, setStatus] = useState<Status>(note.revision ? 'saved' : 'saving');
   const [saves] = useState(() => createSaves(note, call, setStatus));
+  const [, refreshTarget] = useReducer(n => n + 1, 0);
   const [elements] = useState<readonly ExcalidrawElement[]>(() => JSON.parse(note.content).elements);
   const links = useCanvasTasks(elements, anchor);
   const current = saves.target();
@@ -145,7 +157,12 @@ function Editor({ note, theme, back, reload, openLinked, anchor }: {
       <button disabled={status !== 'saved'} onClick={back}>{text.backToNotes}</button>
       <input aria-label={labels.title} maxLength={120} placeholder={text.untitledNote} value={title}
         onChange={e => { setTitle(e.target.value); saves.change({ title: e.target.value }); }} />
+      <Attachments key={current.id} language={language} title={title || text.untitledNote} disabled={status !== 'saved'}
+        target={{ kind: current.legacy ? 'first' : 'note', id: current.id, revision: current.revision }}
+        call={fileCall} allowWrite={allowReminder}
+        changed={revision => { saves.filesChanged(revision); refreshTarget(); }} />
       <Tasks api={taskApi} language={language} disabled={status !== 'saved'} allowReminder={allowReminder}
+        attachments={taskFiles}
         openNote={openLinked} protect={protectDraft} current={{
           key: (current.legacy ? 'first:' : 'note:') + current.id, title, revision: current.revision,
           selection: links.selection, focus: links.focus,
@@ -305,7 +322,7 @@ function Karman() {
   return <NotesList language={language} notes={notes} busy={busy} searching={searching}
     taskButton={<>
       <Tasks api={taskApi} language={language} disabled={busy} openNote={openLinked} protect={protectDraft}
-        initialTask={initialTask} allowReminder={allowReminder} />
+        initialTask={initialTask} allowReminder={allowReminder} attachments={taskFiles} />
       <Backups language={language} disabled={busy} call={input => call(input, 'backups')}
         refresh={() => search(query)} />
       <Trash language={language} tasks={taskApi} disabled={busy} refresh={() => { undo.clear(); search(query); }}

@@ -12,6 +12,7 @@ import { backups } from '../trial/backend/lib/backups';
 import type { Snapshot } from '../trial/backend/lib/archive';
 
 vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn(), getChat: vi.fn(),
+  getMe: async () => ({ id: 23 }),
   answerCallbackQuery: vi.fn(async () => true), editMessageText: vi.fn(async () => true) } }));
 const user = { id: 7, is_bot: false };
 const bot = { id: 7000000001, is_bot: true };
@@ -75,6 +76,27 @@ test('agent cannot select owner or read foreign items, delete or overwrite a dra
   expect((await run('notes', { query: 'двор' })).data).toHaveLength(1);
   const row = await note(db, 7, { action: 'load' }) as { content: string };
   expect(JSON.parse(row.content).elements).toMatchObject([{ id: 'stroke' }, { text: 'Двор' }]);
+});
+
+test('attachments stay private during agent reads and survive agent edits', async () => {
+  await allow();
+  const id = crypto.randomUUID();
+  await run('task-create', { fields: { title: 'Task' } }, id);
+  const files = JSON.stringify([{ id: crypto.randomUUID(), name: 'private.txt',
+    type: 'text/plain', size: 3, data: 'YWJj' }]);
+  for (const table of ['trial_notes', 'task_cards']) {
+    await db.run(`UPDATE ${table} SET files=:files WHERE owner=7`, { ':files': files });
+  }
+  const key = 'first:sketch';
+  for (const result of [await run('task-read', { id }), await run('note-read', { key }),
+    await run('tasks'), await run('notes')]) {
+    expect(JSON.stringify(result)).not.toMatch(/private\.txt|YWJj/);
+  }
+  expect((await run('task-edit', { id, revision: 1, fields: { title: 'New' } })).revision).toBe(2);
+  expect((await run('note-edit', { key, revision: 6, text: 'New' })).revision).toBe(7);
+  for (const table of ['trial_notes', 'task_cards']) {
+    expect(await db.get(`SELECT files FROM ${table} WHERE owner=7`, {})).toEqual({ files });
+  }
 });
 
 test('create, link, edit, search and unlink with revision checks', async () => {
