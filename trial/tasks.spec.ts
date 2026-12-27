@@ -59,6 +59,86 @@ async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
   return { db, remote, button, dialog, title, board };
 }
 
+test('editing existing text preserves unseen reminder fields even with the previous Mini App', async ({ page }) => {
+  const { button, dialog, db } = await setup(page);
+  const id = crypto.randomUUID();
+  const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
+  const reminder = { at: dueAt, language: 'ru' as const };
+  await tasks(db, 1, { action: 'create', id, title: 'Original', dueAt, reminder });
+  await button('Задачи').click();
+  await dialog.getByText('Original').click();
+  await button('Изменить').click();
+  await dialog.getByLabel('Название задачи').fill('Changed');
+  await button('Сохранить').click();
+  await expect(dialog.locator('h1')).toHaveText('Changed');
+  expect(await tasks(db, 1, { action: 'read', id })).toMatchObject({ title: 'Changed', dueAt, reminder });
+});
+
+test.describe('local deadlines', () => {
+  test.use({ timezoneId: 'America/New_York', viewport: { width: 320, height: 740 } });
+
+  test('saves only after permission, opens one card from Telegram and removes its reminder', async ({ page }) => {
+    const { button, board, title, db, remote, dialog } = await setup(page);
+    await page.clock.setFixedTime(new Date('2032-12-31T23:00:00Z'));
+    await button('Задачи').click();
+    await button('+ Задача').click();
+    await title.fill('Переход года');
+    const date = page.getByLabel(/Срок ·/);
+    const reminder = page.getByLabel('Напомнить в Telegram');
+    await expect(reminder).toBeDisabled();
+    await date.fill('2033-03-13T02:30');
+    await expect(dialog.getByRole('alert')).toContainText('местного времени');
+    await date.fill('2033-01-01T00:05');
+    await expect(reminder).toHaveValue('');
+    await reminder.selectOption('900000');
+    await expect(dialog.getByText(/31 дек/)).toBeVisible();
+    expect(await dialog.locator('.task-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.evaluate('window.Telegram.WebApp.requestWriteAccess = callback => callback(false)');
+    await button('Создать').click();
+    await expect(dialog.getByRole('alert')).toContainText('Разрешите');
+    expect(remote.writes).toBe(0);
+    await page.evaluate('window.Telegram.WebApp.requestWriteAccess = callback => callback(true)');
+    await button('Создать').click();
+    await expect(dialog.locator('.task-deadline')).toContainText('В ближайшие');
+    const [task] = (await board()).tasks;
+    expect(task.dueAt).toBe(Date.UTC(2033, 0, 1, 5, 5));
+    const read = () => tasks(db, 1, { action: 'read', id: task.id });
+    expect(await read()).toMatchObject({ reminder: { at: Date.UTC(2033, 0, 1, 4, 50) } });
+    await button('К задачам').click();
+    await expect(dialog.locator('.task-row time')).toContainText('В ближайшие');
+    const link = home + '?tgWebAppStartParam=task_' + task.id;
+    await page.goto(link);
+    await expect(dialog.locator('h1')).toHaveText('Переход года');
+    await page.screenshot({ path: 'test-results/reminder.png' });
+    await button('Изменить').click();
+    await reminder.selectOption('');
+    await button('Сохранить').click();
+    await expect(dialog.locator('h1')).toBeVisible();
+    expect(await read()).not.toHaveProperty('reminder');
+    remote.owner = 2;
+    await page.reload();
+    await expect(dialog.getByRole('alert')).toContainText('недоступна');
+    await expect(dialog.getByText('Переход года')).toHaveCount(0);
+  });
+
+  test('uses the earlier fall instant, renders overdue in English and clears a deadline', async ({ page }) => {
+    const { button, board } = await setup(page, 'en');
+    await page.evaluate('window.light()');
+    await button('Tasks').click();
+    await button('+ Task').click();
+    await page.getByLabel('Task title').fill('Autumn');
+    await page.getByLabel(/Due ·/).fill('2024-11-03T01:30');
+    await button('Create').click();
+    await expect(page.locator('.task-deadline')).toContainText('Overdue');
+    expect((await board()).tasks[0].dueAt).toBe(Date.UTC(2024, 10, 3, 5, 30));
+    await button('Edit').click();
+    await page.getByLabel(/Due ·/).fill('');
+    await button('Save').click();
+    await expect(page.locator('.task-reading')).toBeVisible();
+    await expect(page.locator('.task-deadline')).toHaveCount(0);
+  });
+});
+
 test('lists daily snapshots in English and light theme', async ({ page }) => {
   const { db, button } = await setup(page, 'en');
   await dailyBackup(db);

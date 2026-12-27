@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { newFields } from '../../trial/backend/lib/taskModel';
+import { newFields, validSchedule } from '../../trial/backend/lib/taskModel';
 import type { Board, Card, Failure, Fields, Link, Mutation, NoteRef, Source } from '../../trial/backend/lib/taskModel';
 import type { Summary, TaskApi } from '../../trial/backend/lib/taskModel';
 import { messages } from '../i18n';
@@ -17,6 +17,8 @@ type CurrentNote = NoteRef & {
   focus: (element?: string) => void;
 };
 type Props = {
+  initialTask?: string;
+  allowReminder?: () => Promise<boolean>;
   api: TaskApi;
   language: Language;
   current?: CurrentNote;
@@ -25,7 +27,8 @@ type Props = {
   disabled?: boolean;
 };
 type View = 'list' | 'form' | 'pickTask' | 'pickNote';
-type ErrorKey = Failure['error'] | 'failed' | 'offline';
+type Fragment = ReturnType<CurrentNote['selection']> & { task?: string };
+type ErrorKey = Failure['error'] | 'failed' | 'offline' | 'permission';
 type Choice = 'close' | 'list' | 'refresh' | 'copy';
 
 function related(tasks: Summary[], key?: string) {
@@ -34,7 +37,8 @@ function related(tasks: Summary[], key?: string) {
 
 export function Tasks(props: Props) {
   const { current, language, disabled, api } = props;
-  const [fragment, setFragment] = useState<ReturnType<CurrentNote['selection']>>();
+  const [fragment, setFragment] = useState<Fragment | undefined>(
+    props.initialTask ? { title: '', task: props.initialTask } : undefined);
   const [count, setCount] = useState(0);
   const key = current?.key;
   useEffect(() => {
@@ -61,8 +65,8 @@ export function Tasks(props: Props) {
   </>;
 }
 
-function TaskDialog({ api, current, language, openNote, protect, fragment, close }: Props & {
-  fragment: ReturnType<CurrentNote['selection']>;
+function TaskDialog({ api, current, language, openNote, protect, fragment, close, allowReminder }: Props & {
+  fragment: Fragment;
   close: () => void;
 }) {
   const t = taskLabels[language];
@@ -90,6 +94,10 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
   const protectedDraft = dirty || !!pending;
   const busyRef = useRef(false);
   const undo = useTrashNotice(language);
+  const [now, setNow] = useState(Date.now);
+  const changedReminder = draft.reminder && draft.reminder.at !== card?.reminder?.at;
+  const dateError = !validSchedule(draft) ? t.badTime :
+    changedReminder && draft.reminder!.at <= now ? t.future : undefined;
 
   function source(): Source {
     return { key: current!.key, revision: current!.revision, element: fragment.element };
@@ -128,6 +136,11 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
   function refresh() {
     return load(async () => {
       setBoard(await api.board());
+      if (!board && fragment.task) {
+        const initial = await api.read(fragment.task);
+        if (initial) showCard(initial);
+        else setError('missing');
+      }
       if (view === 'pickNote' && card) {
         const latest = await api.read(card.id);
         if (latest) { setCard(latest); setDraft(fieldsOf(latest)); }
@@ -177,7 +190,14 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
     const el = dialog.current!;
     el.showModal();
     void refresh();
-    return () => el.close();
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, 15000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      el.close();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, []);
   useEffect(() => {
     if (!protectedDraft) return;
@@ -223,14 +243,26 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
     if (choice === 'refresh' && card) void read(card.id);
     if (choice === 'copy') {
       setLinkedOnly(false);
-      void send({ action: 'create', id: crypto.randomUUID(), title: draft.title,
+      void send({ action: 'create', id: crypto.randomUUID(), title: draft.title, dueAt: draft.dueAt,
         description: draft.description, project: draft.project, milestones: draft.milestones, proof: draft.proof });
     }
   }
-  function submit() {
-    if (pending || !draft.title.trim() || choice || (card && !dirty) || conflict) return;
+  async function submit() {
+    if (busyRef.current || pending || choice || conflict || dateError) return;
+    if (!draft.title.trim() || (card && !dirty)) return;
+    if (changedReminder && allowReminder) {
+      setNow(Date.now());
+      if (draft.reminder!.at <= Date.now()) return;
+      busyRef.current = true;
+      setBusy(true);
+      try {
+        if (!await allowReminder()) { setError('permission'); return; }
+      } catch { setError('permission'); return; }
+      finally { busyRef.current = false; setBusy(false); }
+    }
     if (card) void send({ action: 'edit', ...target(card), fields: draft });
     else void send({ action: 'create', id: newId, title: draft.title,
+      dueAt: draft.dueAt, reminder: draft.reminder,
       project: draft.project, description: draft.description, source: origin });
   }
   function target(task: Summary) {
@@ -263,7 +295,8 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         aria-label={view === 'pickNote' ? t.cancel : t.back}>‹</button>}
       <h2>{heading}</h2>
       {view === 'form' && <div className="task-tags"><TaskTags task={draft} text={t} /></div>}
-      {view === 'form' && <button className="task-mode primary" disabled={busy || !!pending || !!choice}
+      {view === 'form' && <button className="task-mode primary"
+        disabled={busy || !!pending || !!choice || (editing && !!dateError)}
         onClick={() => setEditing(!editing)}>{editing ? t.preview : t.edit}</button>}
       {view === 'list' && <button className="task-icon reload" disabled={busy} aria-label={t.reload}
         onClick={refresh}>↻</button>}
@@ -285,10 +318,11 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
             {linkedOnly && <button onClick={() => reset('pickTask')}>{t.linkTask}</button>}
           </div>
           <TaskList filters={filters} text={t} tasks={tasks} choose={task => read(task.id)}
+            language={language} now={now}
             empty={linkedOnly ? t.emptyNote : t.empty} />
         </>}
         {view === 'pickTask' && board && current && <TaskList filters={pickerFilters} text={t} picker empty={t.noOther}
-          tasks={board.tasks.filter(task => !task.links.some(l => l.key === current.key))}
+          language={language} now={now} tasks={board.tasks.filter(task => !task.links.some(l => l.key === current.key))}
           choose={task => send({ action: 'attach', ...target(task), source: source() })} />}
         {view === 'pickNote' && card && <>
           <input type="search" className="task-input" aria-label={t.searchNotes} placeholder={t.searchNotes}
@@ -301,6 +335,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         </>}
         {view === 'form' && <>
           <TaskForm editing={editing} key={card?.id ?? newId} language={language} card={card} fields={draft}
+            now={now} telegram={!!allowReminder}
             origin={origin && current ? title(current) : undefined} fragment={!!origin?.element}
             update={value => { setDraft(value); setSaved(false); if (!conflict) setError(undefined); }}
             submit={submit} />
@@ -342,6 +377,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
         </div>
       </> : <>
         {error && <p role="alert">{t[error]}</p>}
+        {view === 'form' && dateError && <p role="alert">{dateError}</p>}
         <div className="task-actions">
           {busy ? <span role="status">{pending ? t.saving : t.loading}</span> : <>
             {saved && <span role="status">{t.saved}</span>}
@@ -361,7 +397,7 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
               {(!card || dirty) && !conflict && <button className="primary"
                 type={editing ? 'submit' : 'button'} form={editing ? 'task-form' : undefined}
                 onClick={editing ? undefined : submit}
-                disabled={!draft.title.trim() || (draft.status === 'archive' && !draft.proof.trim())}>
+                disabled={!!dateError || !draft.title.trim() || (draft.status === 'archive' && !draft.proof.trim())}>
                 {card ? t.save : t.confirm}
               </button>}
             </>}

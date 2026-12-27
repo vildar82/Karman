@@ -120,7 +120,7 @@ it('rejects tampered, ambiguous or dangling data before restoring anything', asy
   const link = data.tasks[0].links[0];
   for (const payload of [
     page.part.replace('{"version":1', '{"version":2,"version":1'),
-    JSON.stringify({ ...data, version: 2 }),
+    JSON.stringify({ ...data, version: 3 }),
     JSON.stringify({ ...data, notes: data.notes.slice(1) }),
     JSON.stringify({ ...data, notes: [...data.notes, data.notes[1]] }),
     JSON.stringify({ ...data, tasks: [{ ...data.tasks[0], links: [link, link] }] }),
@@ -132,6 +132,26 @@ it('rejects tampered, ambiguous or dangling data before restoring anything', asy
     await expect(backups(db, 1, { ...restore, id: 'u:' + digest, digest })).rejects.toThrow();
   }
   expect(await note(db, 1, list)).toHaveLength(2);
+});
+
+it('keeps v1 readable and restores dates from v2 without opting copies into delivery', async () => {
+  const db = await seed();
+  const legacy = await manual(db);
+  expect((await decode(legacy.page.part, legacy.page.digest)).version).toBe(1);
+  const dueAt = Math.ceil(Date.now() / 60000) * 60000 + 3600000;
+  await tasks(db, 1, { action: 'create', id: crypto.randomUUID(), title: 'Later',
+    dueAt, reminder: { at: dueAt, language: 'en' } });
+  const { page } = await manual(db);
+  const data = await decode(page.part, page.digest);
+  expect(data.version).toBe(2);
+  expect(JSON.parse(data.tasks[1].details).reminder.at).toBe(dueAt);
+  const target = database();
+  await backups(target, 1, { action: 'upload', digest: page.digest, offset: 0, part: page.part });
+  await backups(target, 1, { action: 'restore', digest: page.digest, id: 'u:' + page.digest, language: 'ru' });
+  const board = await tasks(target, 1, { action: 'board' }) as Board;
+  const copy = board.tasks.find(t => t.title === 'Later')!;
+  expect(copy.dueAt).toBe(dueAt);
+  expect(await tasks(target, 1, { action: 'read', id: copy.id })).not.toHaveProperty('reminder');
 });
 
 it('round trips paged Unicode data above one MiB and refuses partial or out-of-order uploads', async () => {

@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { sections } from '../../trial/backend/lib/taskModel';
 import type { Section, Summary } from '../../trial/backend/lib/taskModel';
 import type { TaskLabels } from './labels';
+import type { Language } from '../i18n';
+import { Deadline } from './Deadline';
 
 export function useTaskFilters() {
   const [filter, setFilter] = useState<Section | 'all'>('all');
@@ -16,7 +18,9 @@ export function useTaskFilters() {
   return { filter, setFilter, query, setQuery, project, setProject, clear };
 }
 
-export function TaskList({ filters, tasks, text, choose, empty, picker = false }: {
+export function TaskList({ filters, tasks, text, choose, empty, picker = false, language, now }: {
+  language: Language;
+  now: number;
   filters: ReturnType<typeof useTaskFilters>;
   tasks: Summary[];
   text: TaskLabels;
@@ -61,6 +65,7 @@ export function TaskList({ filters, tasks, text, choose, empty, picker = false }
         <span className="task-number">#{task.number}</span>
         <span className="task-row-body">
           <strong>{task.title}</strong>
+          <Deadline task={task} language={language} now={now} />
           <span className="task-tags">
             <TaskTags task={task} text={text} />
             {!!task.links.length && <small>{text.noteCount} {task.links.length}</small>}

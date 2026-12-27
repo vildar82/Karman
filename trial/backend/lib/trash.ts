@@ -9,7 +9,7 @@ const expired = 'owner = :owner AND deleted > 1 AND deleted <= :cutoff';
 export async function purge(db: Database, owner: number) {
   const params = { ':owner': owner, ':cutoff': Date.now() - retention };
   await db.run(`UPDATE task_cards SET deleted = 1, title = '', project = '', status = 'inbox',
-    links = '[]', details = '{}', operation = '', revision = revision + 1 WHERE ${expired}`, params);
+    links = '[]', details = '{}', delivery = NULL, operation = '', revision = revision + 1 WHERE ${expired}`, params);
   for (const table of ['trial_notes', 'notes']) {
     // Prune before erasing the timestamp so an interrupted run can safely retry.
     const due = await db.get(`SELECT 1 FROM ${table} WHERE ${expired} LIMIT 1`, params);

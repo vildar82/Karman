@@ -78,7 +78,8 @@ export async function tasks(db: Database, owner: number, input: TaskRequest): Pr
   if (!Number.isSafeInteger(owner) || owner <= 0) throw Error('Invalid user');
   if (input.action === 'board') {
     const rows = await db.all(
-      `SELECT ${columns} FROM task_cards WHERE owner = :owner AND deleted = 0 ORDER BY updated DESC, number DESC`,
+      `SELECT ${columns}, json_extract(details,'$.dueAt') AS dueAt FROM task_cards
+       WHERE owner = :owner AND deleted = 0 ORDER BY updated DESC, number DESC`,
       { ':owner': owner }) as Row[];
     const notes = await noteRefs(db, owner);
     return { notes, tasks: rows.map(row => visible({ ...row, links: JSON.parse(row.links) as Link[] }, notes)) };
@@ -86,7 +87,15 @@ export async function tasks(db: Database, owner: number, input: TaskRequest): Pr
   if (input.action === 'read') {
     if (!isId(input.id)) return null;
     const row = await read(db, owner, input.id);
-    return row && !row.deleted ? visible(publicCard(row)!, await noteRefs(db, owner)) : null;
+    if (!row || row.deleted) return null;
+    const card = publicCard(row)!;
+    if (card.reminder) {
+      const result = await db.get(`SELECT json_extract(delivery,'$.state') AS state FROM task_cards
+        WHERE owner=:owner AND id=:id AND json_extract(delivery,'$.at')=:at`,
+        { ':owner': owner, ':id': input.id, ':at': card.reminder.at }) as { state: Card['delivery'] } | null;
+      if (result) card.delivery = result.state;
+    }
+    return visible(card, await noteRefs(db, owner));
   }
   const result = await change(db, owner, input);
   if (!result.ok || !result.card?.links.length) return result;

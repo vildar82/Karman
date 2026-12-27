@@ -1,6 +1,6 @@
 // Minimal runtime surface from @tgcloud/cli 0.3.0, docs/tgcloud-sdk.md.
 declare module 'sdk' {
-  export const tasks: { enqueue(name: string, input: { after: number }): Promise<void> };
+  export const tasks: { enqueue(name: string, input: { after?: number }): Promise<void> };
   export const db: import('./lib/note.js').Database;
   export const api: {
     getChat(params: { chat_id: number }): Promise<{ id: number; username?: string }>;

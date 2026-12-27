@@ -238,6 +238,12 @@ body:has(.tasks-dialog[open]) { overflow: hidden; }
 #task-form textarea { resize: vertical; }
 .task-properties { display: flex; gap: 14px; flex-wrap: wrap; }
 .task-properties label { flex: 1 1 138px; min-width: 0; }
+.tasks-dialog .task-schedule label { flex-basis: 235px; }
+.task-schedule input { min-height: 46px; max-width: 100%; }
+.task-deadline { display: block; margin-block: 7px; font-size: 14px; color: var(--subtle); }
+.task-deadline[data-state=soon] { color: #885000; font-weight: 650; }
+[data-theme=dark] .task-deadline[data-state=soon] { color: #ffce80; }
+.task-deadline[data-state=overdue] { color: var(--warning); font-weight: 650; }
 .origin { line-height: 1.6; }
 .origin span { display: block; }
 .tasks-dialog summary { cursor: pointer; padding: 6px 0; font-weight: 550; }

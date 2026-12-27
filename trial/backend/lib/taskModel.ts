@@ -16,7 +16,11 @@ export type Milestone = typeof milestones[number];
 export type NoteRef = { key: string; title: string | null; revision: number };
 export type Source = { key: string; revision: number; element?: string };
 export type Link = { key: string; revision: number; element?: string };
-export type Fields = {
+export type Schedule = {
+  dueAt?: number | null;
+  reminder?: { at: number; language: 'ru' | 'en' } | null;
+};
+export type Fields = Schedule & {
   title: string;
   project: string;
   description: string;
@@ -25,6 +29,7 @@ export type Fields = {
   milestones: Milestone[];
 };
 export type Card = Fields & {
+  delivery?: 'sent' | 'retry' | 'failed' | 'unknown';
   id: string;
   number: number;
   revision: number;
@@ -35,11 +40,12 @@ export type Card = Fields & {
   history: { at: number; proof: string }[];
 };
 export type StoredCard = Card & { operation: string; deleted: boolean | number };
-export type Summary = Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' | 'revision' | 'updated'>;
+export type Summary = Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' |
+  'revision' | 'updated' | 'dueAt'>;
 export type Board = { tasks: Summary[]; notes: NoteRef[] };
 type Existing = { id: string; revision: number; operation: string };
 export type Mutation =
-  | { action: 'create'; id: string; title: string; project?: string; description?: string;
+  | Schedule & { action: 'create'; id: string; title: string; project?: string; description?: string;
       proof?: string; milestones?: Milestone[]; source?: Source }
   | Existing & (
     | { action: 'edit'; fields: Fields }
@@ -82,10 +88,27 @@ function validMilestones(values: Milestone[]) {
   return Array.isArray(values) && values.length <= milestones.length && values.every(m => milestones.includes(m));
 }
 
+function minute(value: number) {
+  return Number.isSafeInteger(value) && value > 0 && value < 253402300800000 && value % 60000 === 0;
+}
+
+export function validSchedule({ dueAt, reminder }: Schedule) {
+  if (dueAt != null && !minute(dueAt)) return false;
+  return reminder == null || (!!dueAt && minute(reminder.at) && reminder.at <= dueAt &&
+    (reminder.language === 'ru' || reminder.language === 'en') && Object.keys(reminder).length === 2);
+}
+
+// Missing fields are legacy writes. A changed deadline needs a new explicit reminder.
+function schedule(input: Schedule, current?: StoredCard): Schedule {
+  const dueAt = input.dueAt === undefined ? current?.dueAt : input.dueAt;
+  const reminder = input.reminder === undefined && dueAt === current?.dueAt ? current?.reminder : input.reminder;
+  return { dueAt: dueAt ?? undefined, reminder: reminder ?? undefined };
+}
+
 export function validMutation(input: Mutation): boolean {
   if (!input || !isId(input.id)) return false;
   if (input.action === 'create') {
-    return validText(input.title, 200) && !!input.title.trim() &&
+    return validSchedule(input) && validText(input.title, 200) && !!input.title.trim() &&
       (input.project === undefined || validText(input.project, 100)) &&
       (input.description === undefined || validText(input.description, 16000)) &&
       (input.proof === undefined || validText(input.proof, 2000)) &&
@@ -99,14 +122,14 @@ export function validMutation(input: Mutation): boolean {
   }
   if (input.action !== 'edit') return input.action === 'delete' || input.action === 'restore';
   const f = input.fields;
-  return !!f && validText(f.title, 200) && !!f.title.trim() && validText(f.project, 100) &&
+  return !!f && validSchedule(f) && validText(f.title, 200) && !!f.title.trim() && validText(f.project, 100) &&
     validText(f.description, 16000) && validText(f.proof, 2000) && sections.includes(f.status) &&
     (f.status !== 'archive' || !!f.proof.trim()) && validMilestones(f.milestones);
 }
 
 export function summary(card: Card): Summary {
   const { id, title, project, number, status, updated, revision, links } = card;
-  return { id, number, title, project, status, updated, revision, links };
+  return { id, number, title, project, status, updated, revision, links, dueAt: card.dueAt };
 }
 
 export function visible<T extends Pick<Card, 'links'>>(card: T, notes: NoteRef[]): T {
@@ -115,6 +138,8 @@ export function visible<T extends Pick<Card, 'links'>>(card: T, notes: NoteRef[]
 }
 
 export function publicCard({ operation, deleted, ...card }: StoredCard): Card | null {
+  if (card.dueAt == null) delete card.dueAt;
+  if (card.reminder == null) delete card.reminder;
   return deleted ? null : card;
 }
 
@@ -140,7 +165,9 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
   }
   if (input.action === 'create') {
     if (current) return { ok: false, error: 'conflict' };
+    if (input.reminder && input.reminder.at <= now) return { ok: false, error: 'invalid' };
     return {
+      ...schedule(input),
       ...newFields(), id: input.id, number: 0, operation, revision: 1, created: now, updated: now,
       title: input.title.trim(), project: input.project?.trim() ?? '', description: input.description ?? '',
       proof: input.proof?.trim() ?? '', milestones: [...new Set(input.milestones ?? [])],
@@ -151,7 +178,8 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
     if (!current || typeof current.deleted !== 'number' || current.deleted <= 1 ||
         current.deleted + retention <= now) return { ok: false, error: 'missing' };
     if (input.revision !== current.revision) return { ok: false, error: 'conflict' };
-    return { ...current, operation, revision: current.revision + 1, updated: now, deleted: false };
+    const reminder = current.reminder && current.reminder.at > now ? current.reminder : undefined;
+    return { ...current, reminder, operation, revision: current.revision + 1, updated: now, deleted: false };
   }
   if (!current || current.deleted) return { ok: false, error: 'missing' };
   if (current.revision !== input.revision) return { ok: false, error: 'conflict' };
@@ -170,10 +198,16 @@ export function prepare(input: Mutation, current: StoredCard | undefined, now: n
     return { ...next, links };
   }
   const { title, project, description, status, proof, milestones } = input.fields;
+  const dates = schedule(input.fields, current);
+  if (dates.reminder && dates.reminder.at !== current.reminder?.at &&
+      (dates.reminder.at <= now || status === 'archive')) return { ok: false, error: 'invalid' };
+  if (current.status === 'archive' && status !== 'archive' && dates.reminder && dates.reminder.at <= now) {
+    dates.reminder = undefined;
+  }
   const completed = status === 'archive' ? current.completed ?? next.updated : null;
   const record = completed && (!current.completed || proof.trim() !== current.proof);
   return {
-    ...next, title: title.trim(), project: project.trim(), description, status, proof: proof.trim(),
+    ...next, ...dates, title: title.trim(), project: project.trim(), description, status, proof: proof.trim(),
     completed, milestones: [...new Set(milestones)],
     history: record ? [...current.history, { at: next.updated, proof: proof.trim() }] : current.history,
   };
