@@ -1,6 +1,7 @@
 // Use a dedicated bot with a single consumer. Never log Bot API URLs or raw errors.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { DrawingError, prepare } from './drawing.mjs';
 
 const manager = 9116516595;
 const token = process.env.KARMAN_PERSONAL_TOKEN;
@@ -70,9 +71,8 @@ async function exchange(command) {
   throw Error();
 }
 
-try {
-  if (!token || !Number.isSafeInteger(personal) || personal <= 0 || personal === manager) throw Error();
-  const command = JSON.parse(readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
+async function main() {
+  let command = JSON.parse(readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
   if (!command || typeof command.op !== 'string') throw Error();
   const reads = ['ping', 'tasks', 'notes', 'task-read', 'note-read'];
   const writes = ['task-create', 'task-edit', 'task-link', 'task-unlink', 'note-create', 'note-edit'];
@@ -82,10 +82,21 @@ try {
       && command.query.trim() && Object.keys(command).length === 2;
     if (process.argv.length !== 3 || !(plainPing(command) || search)) throw Error();
   }
-  if (!reads.includes(command.op) && !(writes.includes(command.op) && process.argv[2] === '--write')) {
+  if (command.op === 'draw') {
+    let drawing;
+    try {
+      drawing = prepare(command, process.argv.slice(2));
+    } catch (error) {
+      failure = error instanceof DrawingError ? error.message : 'Cannot prepare drawing';
+      throw Error();
+    }
+    if (drawing.preview) return console.log(JSON.stringify(drawing.preview));
+    command = drawing.command;
+  } else if (!reads.includes(command.op) && !(writes.includes(command.op) && process.argv[2] === '--write')) {
     failure = 'Unsupported operation or missing --write';
     throw Error();
   }
+  if (!token || !Number.isSafeInteger(personal) || personal <= 0 || personal === manager) throw Error();
   const me = await call('getMe');
   if (!me.is_bot || me.id !== personal) {
     failure = 'Unexpected personal bot';
@@ -96,6 +107,11 @@ try {
     throw Error();
   }
   let result = await exchange(command);
+  if (command.op === 'draw' && !result.error) {
+    failure = 'Drawing not confirmed. Read the note before retrying.';
+    if (result.key !== (command.key ?? 'note:' + command.request) ||
+        result.revision !== command.revision + 1 || 'part' in result) throw Error();
+  }
   if (result.part !== undefined && !command.offset) {
     let json = result.part;
     while (result.next !== null) {
@@ -108,6 +124,10 @@ try {
   }
   console.log(JSON.stringify(result));
   if (result.error) process.exitCode = 1;
+}
+
+try {
+  await main();
 } catch {
   console.error(failure);
   process.exitCode = 1;
