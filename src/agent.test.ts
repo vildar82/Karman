@@ -8,6 +8,8 @@ import { database } from '../trial/testDatabase';
 import { agentReply } from '../trial/backend/lib/agent';
 import { note } from '../trial/backend/lib/note';
 import { tasks } from '../trial/backend/lib/tasks';
+import { backups } from '../trial/backend/lib/backups';
+import type { Snapshot } from '../trial/backend/lib/archive';
 
 vi.mock('sdk', () => ({ db: {}, api: { sendMessage: vi.fn(), getChat: vi.fn(),
   answerCallbackQuery: vi.fn(async () => true), editMessageText: vi.fn(async () => true) } }));
@@ -108,6 +110,93 @@ test('an agent can edit a deadline but cannot arm or silently move an owner remi
   }
   await run('task-edit', { ...target, fields: { title: 'C' } });
   expect((await run('task-read', { id })).data).toMatchObject({ title: 'C', dueAt, reminder });
+});
+
+const diagram = [
+  ['rectangle', 'a', 0, 0, 160, 90, 'Идея', 20, '#e6f0ff', '#112233', 'left'],
+  ['ellipse', 'b', 330, 0, 160, 90, 'План', 20, null, null, null],
+  ['arrow', 'a', 'b', 'оценить', 16, null, null],
+];
+
+test('new diagrams, groups and bindings remain editable through append and the original text API', async () => {
+  const request = crypto.randomUUID();
+  const key = 'note:' + request;
+  const create = { revision: 0, title: 'План', items: diagram };
+  expect(await run('draw', create, request)).toEqual({ error: 'denied' });
+  await allow();
+  expect(await run('draw', create, request)).toMatchObject({ key, revision: 1 });
+  expect(await run('draw', create, request)).toMatchObject({ key, revision: 1, replay: true });
+  expect(await run('draw', { ...create, title: 'Changed' }, request)).toEqual({ error: 'conflict' });
+  const read = async () => {
+    const row = await note(db, user.id, { action: 'open', id: request }) as { content: string };
+    return JSON.parse(row.content).elements;
+  };
+  const before = await read();
+  const [a, label, b, , arrow, caption] = before;
+  expect(a.groupIds).toHaveLength(1);
+  expect(label).toMatchObject({ containerId: a.id, groupIds: a.groupIds, text: 'Идея' });
+  expect(a.boundElements).toContainEqual({ type: 'arrow', id: arrow.id });
+  expect(b.boundElements).toContainEqual({ type: 'arrow', id: arrow.id });
+  expect(arrow).toMatchObject({ startBinding: { elementId: a.id }, endBinding: { elementId: b.id },
+    boundElements: [{ type: 'text', id: caption.id }] });
+  const append = { key, revision: 1, items: [
+    ['diamond', 'a', 0, 0, 240, 120, 'Готово?', 18, null, null, 'left'],
+    ['line', 0, 140, 240, 140, null, 'left'],
+    ['text', 0, 150, 'Финиш', 16, null, null],
+  ] };
+  expect(await run('draw', append)).toMatchObject({ key, revision: 2 });
+  expect(await run('note-edit', { key, revision: 2, text: 'Дальше' })).toMatchObject({ key, revision: 3 });
+  const after = await read();
+  expect(after.slice(0, before.length)).toEqual(before);
+  expect(after[6].groupIds).toEqual(after[8].groupIds);
+  expect(after[6].groupIds).not.toEqual(a.groupIds);
+  expect((await run('note-read', { key })).data).toMatchObject({ title: 'План', revision: 3,
+    text: 'Идея\nПлан\nоценить\nГотово?\nФиниш\nДальше' });
+  expect((await run('notes', { query: 'готово?' })).data).toHaveLength(1);
+});
+
+test('draw rejects foreign keys, invalid geometry and oversized packets without partial writes', async () => {
+  await allow();
+  await note(db, 8, { action: 'put', id: 'other', title: 'A', revision: 0, content: '{"version":1,"elements":[]}' });
+  expect(await run('draw', { key: 'note:other', revision: 1, items: diagram })).toEqual({ error: 'missing' });
+  const create = { title: 'New', revision: 0, items: diagram };
+  expect(await run('draw', { ...create, key: 'first:sketch' })).toEqual({ error: 'invalid' });
+  expect(await run('draw', { ...create, elements: [] })).toEqual({ error: 'invalid' });
+  for (const item of [
+    diagram[0], ['ellipse', 'c', 0, 0, -10, 40, null, 20, null, null, null],
+    ['line', 0, 0, 0, 0, null, null], ['text', 0, 0, 'A'.repeat(400), 72, null, null],
+    ['arrow', 'a', 'not-found', null, 16, null, null], ['text', 0, 0, 'A'.repeat(4096), 12, null, null],
+  ]) {
+    expect(await run('draw', { ...create, items: [...diagram, item] })).toEqual({ error: 'invalid' });
+  }
+  expect((await run('notes')).data).toHaveLength(1);
+});
+
+test('draw appends once to the original sketch, retaining strokes, task anchors and backup compatibility', async () => {
+  await allow();
+  const stroke = { type: 'freedraw', id: 'pen', x: 5, y: 700, height: 100, points: [[0, 0], [0, 100]] };
+  await note(db, 7, { action: 'save', id: 'sketch', revision: 6,
+    content: JSON.stringify({ version: 1, elements: [stroke] }) });
+  const key = 'first:sketch';
+  const source = { key, revision: 7, element: 'pen' };
+  const id = crypto.randomUUID();
+  await tasks(db, 7, { action: 'create', id, title: 'Review', source });
+  const request = crypto.randomUUID();
+  const args = { key, revision: 7, items: diagram };
+  expect(await run('draw', args, request)).toMatchObject({ key, revision: 8 });
+  expect(await run('draw', args, request)).toMatchObject({ key, revision: 8, replay: true });
+  expect(await run('draw', args)).toEqual({ error: 'conflict' });
+  const row = await note(db, 7, { action: 'load' }) as { content: string };
+  expect(row).toMatchObject({ id: 'sketch', title: null, revision: 8 });
+  const elements = JSON.parse(row.content).elements;
+  expect(elements).toHaveLength(7);
+  expect(elements[0]).toEqual(stroke);
+  expect(elements[1].y).toBeGreaterThanOrEqual(864);
+  expect((await run('task-read', { id })).data.links).toEqual([{ ...source, revision: 1 }]);
+  const snapshot = await backups(db, 7, { action: 'create', id: crypto.randomUUID() }) as Snapshot;
+  await backups(db, 7, { ...snapshot, action: 'restore', language: 'ru' });
+  const copy = await note(db, 7, { action: 'open', id: 'copy-' + snapshot.digest + '-0' });
+  expect(copy).toMatchObject({ content: row.content });
 });
 
 test('long text can be read across bounded Telegram replies', async () => {

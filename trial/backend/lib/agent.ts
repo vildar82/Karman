@@ -1,4 +1,5 @@
 import { note } from './note.js';
+import { draw } from './drawing.js';
 import type { Database } from './note.js';
 import { tasks } from './tasks.js';
 import { isId } from './taskModel.js';
@@ -64,6 +65,7 @@ function block(elements: Element[], text: string, id: string) {
 }
 
 async function notesCommand(db: Database, owner: number, c: Command) {
+  if (c.op === 'draw') return draw(db, owner, c);
   if (c.op === 'notes') {
     const rows = await note(db, owner, { action: 'list', query: c.query || ' ' }) as
       { legacy: number; id: string; title: string | null; revision: number }[];
@@ -158,7 +160,7 @@ export async function agentReply(db: Database, m: Message) {
     prefix = 'K1 ' + c.request + ' ';
     const access = await grant();
     if (!access) return prefix + JSON.stringify(denied);
-    if (typeof c.op !== 'string' || (c.query !== undefined && typeof c.query !== 'string') ||
+    if (text.length > 4096 || typeof c.op !== 'string' || (c.query !== undefined && typeof c.query !== 'string') ||
         'owner' in c || 'creator' in c) return prefix + JSON.stringify(invalid);
     if (c.op === 'ping') return prefix + JSON.stringify({ connected: true });
     const result = await (c.op.startsWith('task') ? taskCommand : notesCommand)(db, access.creator, c);

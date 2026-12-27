@@ -1,6 +1,9 @@
 import { database } from './testDatabase.js';
 import { expect, test } from '@playwright/test';
 import { note } from './backend/lib/note.js';
+import { draw } from './backend/lib/drawing.js';
+import { readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Request } from './backend/lib/note.js';
 
 test('isolates accounts and rejects stale writes atomically', async () => {
@@ -135,6 +138,91 @@ test('switches notes, restores editable text, retries and saves a conflicting dr
   await expect(button('Remote')).toBeVisible();
   await expect(button('First drawing')).toBeVisible();
   expect(concurrent).toBe(false);
+});
+
+test('moves an agent shape and its label and bound arrow before and after reopening', async ({ page }) => {
+  const db = database();
+  const id = crypto.randomUUID();
+  const result = await draw(db, 1, { request: id, title: 'Схема', revision: 0, items: [
+    ['rectangle', 'idea', 0, 0, 160, 100, 'Идея', 20, '#e6f0ff', null, null],
+    ['ellipse', 'plan', 320, 0, 160, 100, 'План', 20, '#d6f6ec', null, null],
+    ['arrow', 'idea', 'plan', 'оценить', 16, null, null],
+  ] });
+  expect(result).toMatchObject({ revision: 1 });
+  const read = async () => {
+    const row = await note(db, 1, { action: 'open', id }) as { content: string };
+    return JSON.parse(row.content).elements;
+  };
+  await page.exposeFunction('invoke', (input: Request) => note(db, 1, input));
+  await page.route('https://telegram.org/js/**', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.Telegram = { WebApp: { ready() {}, expand() {}, onEvent() {}, colorScheme: 'light',
+      initDataUnsafe: { user: { language_code: 'ru' } },
+      Serverless: { call(name, input, done) {
+        if (name === 'tasks') return done(null, { tasks: [], notes: [] });
+        window.invoke(input).then(row => done(null, row));
+      } }
+    } };`,
+  }));
+  await page.goto('/');
+  const open = async () => {
+    await page.getByRole('button', { name: 'Схема', exact: true }).click();
+    await expect(page.locator('canvas.interactive')).toBeVisible();
+    await expect(page.locator('.editor-header [role=status]')).toHaveText('Сохранено');
+  };
+  for (const step of [1, 2]) {
+    await open();
+    const before = await read();
+    const box = (await page.locator('canvas.interactive').boundingBox())!;
+    const x = box.x + box.width / 2 - 160;
+    const y = box.y + box.height / 2 + (before[0].y - before[2].y) / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 80, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await read())[0].y - before[0].y).toBeGreaterThan(60);
+    const [shape, label, target, , arrow, caption] = await read();
+    expect(label).toMatchObject({ containerId: shape.id, text: 'Идея' });
+    expect(label.y + label.height / 2).toBeCloseTo(shape.y + shape.height / 2, 0);
+    expect(arrow).toMatchObject({ startBinding: { elementId: shape.id }, endBinding: { elementId: target.id } });
+    expect(arrow.y).toBeGreaterThan(before[4].y + 20);
+    expect(arrow.points[1][1]).toBeLessThan(-20 * step);
+    expect(caption).toMatchObject({ containerId: arrow.id, text: 'оценить' });
+    await page.reload();
+  }
+});
+
+test.describe('phone layout', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 360, height: 740 } });
+
+  test('opens the public skill example on a dark mobile canvas', async ({ page }) => {
+    const skill = new URL('../skills/karman-personal/', import.meta.url);
+    const input = JSON.parse(readFileSync(new URL('assets/flow.json', skill), 'utf8'));
+    const { prepare } = await import(new URL('scripts/drawing.mjs', skill).href);
+    const { preview } = prepare(input, []);
+    const { command } = prepare(input, ['--write', preview.prepared]);
+    unlinkSync(preview.svg);
+    rmdirSync(dirname(preview.svg));
+    const db = database();
+    expect(await draw(db, 1, command)).toMatchObject({ key: preview.key, revision: 1 });
+    await page.exposeFunction('invoke', (request: Request) => note(db, 1, request));
+    await page.route('https://telegram.org/js/**', route => route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.Telegram = { WebApp: { ready() {}, expand() {}, onEvent() {}, colorScheme: 'dark',
+        Serverless: { call(name, input, done) {
+          if (name === 'tasks') return done(null, { tasks: [], notes: [] });
+          window.invoke(input).then(row => done(null, row));
+        } }
+      } };`,
+    }));
+    await page.goto('/');
+    await page.getByRole('button', { name: input.title, exact: true }).tap();
+    await expect(page.locator('.excalidraw')).toHaveClass(/theme--dark/);
+    await expect(page.locator('canvas.interactive')).toBeVisible();
+    await expect(page.locator('.editor-header [role=status]')).toHaveText('Saved');
+    await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 360);
+    await page.screenshot({ path: 'test-results/agent-drawing.png' });
+  });
 });
 
 test('shows the existing drawing on a narrow dark Telegram screen without rewriting it', async ({ page }) => {
