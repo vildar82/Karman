@@ -55,3 +55,14 @@
 .editor-header button:disabled { opacity: .6; cursor: wait; }
 .editor-header [role="status"] { font-size: 14px; margin-left: auto; }
 [role="alert"] { padding: 12px; }
+
+.backups .task-body > * { margin: 0 0 14px; }
+.backups .task-actions { flex-wrap: wrap; }
+.backups .task-link button { min-height: 64px; }
+.backups small, .backups summary { color: var(--subtle); }
+.backups summary { cursor: pointer; }
+.backups textarea { width: 100%; min-height: 120px; margin-top: 8px; }
+@media (max-width: 400px) {
+  .app-header { padding-inline: 10px; }
+  .brand img { width: 28px; height: 28px; }
+}

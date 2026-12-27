@@ -5,11 +5,13 @@ import type { Request } from './backend/lib/note.js';
 import { tasks } from './backend/lib/tasks.js';
 import type { Board, TaskRequest } from './backend/lib/taskModel.js';
 import { database } from './testDatabase.js';
+import { backups, dailyBackup } from './backend/lib/backups.js';
+import type { BackupRequest } from './backend/lib/archive.js';
 
 // The optional public smoke test fetches static assets only. Every call uses the in-memory fixture.
 const home = process.env.KARMAN_PUBLIC_ASSETS === '1' ? 'https://app9116516595.tgcloud.ai/' : '/';
 
-async function setup(page: Page) {
+async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
   const db = database();
   const content = '{"version":1,"elements":[]}';
   for (let revision = 0; revision < 6; revision++) {
@@ -18,7 +20,8 @@ async function setup(page: Page) {
   await note(db, 1, { action: 'put', revision: 0, id: 'drawing', title: 'Смета', content });
   await note(db, 2, { action: 'put', revision: 0, id: 'other', title: 'Чужая запись', content });
   const remote = { dropResponse: false, writes: 0, owner: 1 };
-  await page.exposeFunction('invoke', async (name: string, input: TaskRequest | Request) => {
+  await page.exposeFunction('invoke', async (name: string, input: TaskRequest | Request | BackupRequest) => {
+    if (name === 'backups') return backups(db, remote.owner, input as BackupRequest);
     if (name === 'note') return note(db, remote.owner, input as Request);
     if (name !== 'tasks') throw Error('Unknown endpoint');
     const result = await tasks(db, remote.owner, input as TaskRequest);
@@ -35,7 +38,7 @@ async function setup(page: Page) {
       return route.fulfill({ contentType: 'application/javascript', body: `
         window.Telegram = { WebApp: {
           ready() {}, expand() {}, colorScheme: 'dark',
-          initDataUnsafe: { user: { language_code: 'ru', id: 2 } },
+          initDataUnsafe: { user: { language_code: '${language}', id: 2 } },
           enableClosingConfirmation() { window.guarded = true; },
           disableClosingConfirmation() { window.guarded = false; },
           onEvent(event, callback) { window.light = () => { this.colorScheme = 'light'; callback(); }; },
@@ -55,6 +58,51 @@ async function setup(page: Page) {
   const board = () => tasks(db, remote.owner, { action: 'board' }) as Promise<Board>;
   return { db, remote, button, dialog, title, board };
 }
+
+test('lists daily snapshots in English and light theme', async ({ page }) => {
+  const { db, button } = await setup(page, 'en');
+  await dailyBackup(db);
+  await page.evaluate('window.light()');
+  await button('Backups').click();
+  const dialog = page.getByRole('dialog', { name: 'Backups' });
+  await expect(dialog).toHaveCSS('color', 'rgb(43, 45, 66)');
+  await dialog.getByRole('button', { name: /Daily/ }).click();
+  await expect(dialog.getByText('First drawing', { exact: true })).toBeVisible();
+  await expect(button('Restore copies')).toBeVisible();
+});
+
+test('previews, exports, validates and restores copies on a phone without repeating the import', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const { button, board } = await setup(page);
+  const dialog = page.getByRole('dialog', { name: 'Резервные копии' });
+  await button('Резервные копии').click();
+  await button('Создать снимок').click();
+  await dialog.getByRole('button', { name: /Вручную/ }).click();
+  await expect(dialog.getByText('Смета', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Чужая запись')).toHaveCount(0);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const downloading = page.waitForEvent('download');
+  await button('Скачать JSON').click();
+  const path = await (await downloading).path();
+  await button('Восстановить копиями').click();
+  await button('Отмена').click();
+  expect((await board()).notes).toHaveLength(2);
+  await button('← К снимкам').click();
+  const input = dialog.locator('input[type=file]');
+  await input.setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await expect(dialog.getByRole('alert')).toContainText('проверить');
+  await input.setInputFiles(path);
+  await button('Восстановить копиями').click();
+  await button('Подтвердить восстановление').click();
+  await expect(dialog.getByRole('status')).toHaveText('Копии восстановлены');
+  await button('← К снимкам').click();
+  await dialog.getByRole('button', { name: /Вручную/ }).click();
+  await button('Восстановить копиями').click();
+  await button('Подтвердить восстановление').click();
+  await expect(dialog.getByRole('status')).toHaveText('Снимок уже восстановлен');
+  await button('Закрыть').click();
+  await expect(page.getByRole('button', { name: 'Смета', exact: true })).toHaveCount(2);
+});
 
 test('links the first drawing and a second note on a narrow phone, retries once and navigates both ways',
   async ({ page }) => {
