@@ -131,6 +131,34 @@ test('a private note invitation, two clients, a forwarded link, conflict copy an
   expect(await note(db, owner, { action: 'list' })).toMatchObject([{ title: 'Розы' }]);
 });
 
+test('opening saved text as owner or shared editor leaves its revision and content intact', async ({
+  page, context,
+}) => {
+  const db = database();
+  const target = { kind: 'note', id: 'plan' } as const;
+  const text = JSON.stringify({ version: 1, elements: [{
+    id: 'label', type: 'text', text: 'Garden', x: 20, y: 20, width: 80, height: 25, boundElements: null,
+  }] });
+  await note(db, owner, { action: 'put', id: target.id, title: 'Plan', revision: 0, content: text });
+  const { token, handle } = await sharing(db, owner, { action: 'invite', ...target, recipient, revision: 1,
+    role: 'edit' });
+  await sharing(db, recipient, { action: 'accept', token: token! });
+  await sharing(db, owner, { ...target, action: 'approve', recipient, handle: handle! });
+
+  for (const actor of [owner, recipient]) {
+    const tab = actor === owner ? page : await context.newPage();
+    await tab.clock.install();
+    const button = await client(tab, db, actor, 'en');
+    if (actor === recipient) await button('Shared with me').click();
+    await tab.getByText('Plan', { exact: true }).click();
+    await expect(tab.locator('canvas.interactive')).toBeVisible();
+    await expect(tab.getByLabel('Title', { exact: true })).toBeEditable();
+    await tab.clock.fastForward(1000);
+    await expect(tab.locator('.editor-header [role=status]')).toHaveText('Saved');
+    expect(await note(db, owner, { action: 'open', id: target.id })).toMatchObject({ revision: 1, content: text });
+  }
+});
+
 test('read-only drawing and files stay read-only and Refresh sees owner changes', async ({ page }) => {
   const db = database();
   const target = { kind: 'first', id: 'drawing' } as const;
