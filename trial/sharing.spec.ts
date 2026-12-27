@@ -6,6 +6,7 @@ import type { Board, Card, TaskRequest } from './backend/lib/taskModel.js';
 import { tasks } from './backend/lib/tasks.js';
 import { database, uploadCache } from './testDatabase.js';
 import { draw } from './backend/lib/drawing.js';
+import { checkCut, checkDuplicate, checkWholeCut, drawDiagram } from '../e2e/diagram.js';
 
 const owner = 71;
 const recipient = 82;
@@ -161,6 +162,34 @@ test('opening saved text as owner or shared editor leaves its revision and conte
     expect(await note(db, owner, { action: 'open', id: target.id })).toMatchObject({ revision: 1, content: text });
   }
 });
+
+for (const action of ['Cut', 'whole Cut', 'Duplicate', 'shared Ctrl+D']) {
+  test(`diagram bindings after ${action}`, async ({ page }) => {
+    const db = database();
+    const id = crypto.randomUUID();
+    await note(db, owner, { action: 'put', id, title: 'Plan', revision: 0, content });
+    const shared = action === 'shared Ctrl+D';
+    if (shared) {
+      const target = { kind: 'note', id } as const;
+      const { token, handle } = await sharing(db, owner, { action: 'invite', ...target, recipient, revision: 1,
+        role: 'edit' });
+      await sharing(db, recipient, { action: 'accept', token: token! });
+      await sharing(db, owner, { ...target, action: 'approve', recipient, handle: handle! });
+    }
+    const button = await client(page, db, shared ? recipient : owner, 'en');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    if (shared) await button('Shared with me').click();
+    await page.getByText('Plan', { exact: true }).click();
+    await drawDiagram(page);
+    const read = async () => {
+      const row = await note(db, owner, { action: 'open', id }) as { content: string };
+      return JSON.parse(row.content).elements;
+    };
+    if (action === 'Cut') await checkCut(page, read, 'menu');
+    else if (action === 'whole Cut') await checkWholeCut(page, read);
+    else await checkDuplicate(page, read, shared ? 'keyboard' : 'button', shared);
+  });
+}
 
 for (const first of [false, true]) {
   test(`diagram deletion and Undo in ${first ? 'first drawing' : 'shared editor'}`, async ({ page }) => {
