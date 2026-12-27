@@ -9,7 +9,8 @@ const expired = 'owner = :owner AND deleted > 1 AND deleted <= :cutoff';
 export async function purge(db: Database, owner: number) {
   const params = { ':owner': owner, ':cutoff': Date.now() - retention };
   await db.run(`UPDATE task_cards SET deleted = 1, title = '', project = '', status = 'inbox',
-    links = '[]', details = '{}', delivery = NULL, operation = '', revision = revision + 1 WHERE ${expired}`, params);
+    links = '[]', details = '{}', files = NULL, delivery = NULL, operation = '', revision = revision + 1
+    WHERE ${expired}`, params);
   for (const table of ['trial_notes', 'notes']) {
     // Prune before erasing the timestamp so an interrupted run can safely retry.
     const due = await db.get(`SELECT 1 FROM ${table} WHERE ${expired} LIMIT 1`, params);
@@ -23,7 +24,7 @@ export async function purge(db: Database, owner: number) {
     WHERE owner = :owner AND EXISTS (
       SELECT 1 FROM json_each(task_cards.links) WHERE json_extract(value, '$.key') IN (${gone})
     )`, params);
-    await db.run(`UPDATE ${table} SET deleted = 1, title = '', content = '',
+    await db.run(`UPDATE ${table} SET deleted = 1, title = '', content = '', files = NULL,
       revision = revision + 1 WHERE ${expired}`, params);
   }
 }

@@ -17,8 +17,9 @@ function scope(owner: number, id: string) {
 
 async function read(db: Database, owner: number, id: string, offset: number, sealed: boolean) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw Error('Invalid offset');
+  // Internal reads can fit 250k Unicode scalars even at four bytes each. Keep the Mini App protocol unchanged.
   const row = await db.get(chunk + (sealed ? ' AND ' + visible : ''),
-    { ...scope(owner, id), ':offset': offset, ':size': pageSize }) as Page | null;
+    { ...scope(owner, id), ':offset': offset, ':size': sealed ? pageSize : 250000 }) as Page | null;
   if (!row?.part) throw Error('Unavailable');
   return row;
 }
@@ -37,22 +38,27 @@ async function load(db: Database, owner: number, id: string) {
 
 // Capture all three tables in one SQLite statement. Do not copy managed bots or operation tokens.
 // Deleted rows have their own trash deadline. Only links visible at capture time are included.
+const filePatch = "CASE WHEN files IS NULL THEN '{}' ELSE json_object('files',json(files)) END";
 const capture = `INSERT INTO snapshots (owner,id,created,digest,payload)
   SELECT :owner,:id,:now,'',json_object('version',CASE WHEN EXISTS (
+    SELECT 1 FROM task_cards WHERE owner=:owner AND deleted=0 AND files IS NOT NULL
+    UNION ALL SELECT 1 FROM notes WHERE owner=:owner AND deleted IS NULL AND files IS NOT NULL
+    UNION ALL SELECT 1 FROM trial_notes WHERE owner=:owner AND deleted IS NULL AND files IS NOT NULL
+  ) THEN 3 WHEN EXISTS (
     SELECT 1 FROM task_cards WHERE owner=:owner AND deleted=0 AND json_extract(details,'$.dueAt') IS NOT NULL
   ) THEN 2 ELSE 1 END,'created',CAST(:now AS INTEGER),'account',:account,
-    'notes',json((SELECT json_group_array(json_object('key',key,'title',title,'revision',revision,
-      'updated',updated,'content',content)) FROM (
-      SELECT 'first:' || id AS key,title,revision,updated,content FROM trial_notes
+    'notes',json((SELECT json_group_array(json_patch(json_object('key',key,'title',title,'revision',revision,
+      'updated',updated,'content',content),${filePatch})) FROM (
+      SELECT 'first:' || id AS key,title,revision,updated,content,files FROM trial_notes
         WHERE owner=:owner AND deleted IS NULL
-      UNION ALL SELECT 'note:' || id,title,revision,updated,content FROM notes
+      UNION ALL SELECT 'note:' || id,title,revision,updated,content,files FROM notes
         WHERE owner=:owner AND deleted IS NULL ORDER BY key))),
-    'tasks',json((SELECT json_group_array(json_object('id',id,'number',number,'title',title,
+    'tasks',json((SELECT json_group_array(json_patch(json_object('id',id,'number',number,'title',title,
       'project',project,'status',status,'details',details,'revision',revision,'updated',updated,
       'links',json((SELECT json_group_array(json(value)) FROM json_each(c.links)
         WHERE json_extract(value,'$.key') IN (
           SELECT 'first:' || id FROM trial_notes WHERE owner=:owner AND deleted IS NULL
-          UNION ALL SELECT 'note:' || id FROM notes WHERE owner=:owner AND deleted IS NULL)))))
+          UNION ALL SELECT 'note:' || id FROM notes WHERE owner=:owner AND deleted IS NULL)))),${filePatch}))
       FROM (SELECT * FROM task_cards WHERE owner=:owner AND deleted=0 ORDER BY number) c)))
   WHERE :daily=1 OR (SELECT COUNT(*) FROM snapshots WHERE owner=:owner AND id LIKE 'm:%'
     AND created>:cutoff) < 30
@@ -99,6 +105,7 @@ export async function dailyBackup(db: Database, after = 0) {
   for (const row of due) {
     try { await create(db, row.owner, id); }
     catch { failed++; }
+    if (Date.now() - now >= 1200 && row !== due.at(-1)) return { failed, next: row.owner };
   }
   return { failed, next: due.length === 10 ? due[9].owner : null };
 }

@@ -46,6 +46,7 @@ export function createSaves(initial: Note, send: (input: Request) => Promise<unk
       timer = setTimeout(flush, 450);
     },
     target() { return current; },
+    filesChanged(revision: number) { current = { ...current, revision }; },
     retry() {
       paused = false;
       void flush();

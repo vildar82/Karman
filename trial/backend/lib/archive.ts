@@ -1,5 +1,6 @@
 import { isId, validMutation } from './taskModel.js';
 import type { Card } from './taskModel.js';
+import { fileLimit, validFile, type StoredFile } from './file.js';
 
 export type Snapshot = { id: string; created: number; digest: string };
 export type Page = Snapshot & { part: string; next: number | null };
@@ -10,12 +11,13 @@ export type BackupRequest =
   | { action: 'upload'; digest: string; offset: number; part: string }
   | { action: 'restore'; id: string; digest: string; language: 'ru' | 'en' };
 export type Archive = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   account: string;
   created: number;
-  notes: { key: string; title: string | null; revision: number; updated: number | null; content: string }[];
+  notes: { key: string; title: string | null; revision: number; updated: number | null; content: string;
+    files?: StoredFile[] }[];
   tasks: (Pick<Card, 'id' | 'number' | 'title' | 'project' | 'status' | 'links' | 'revision' | 'updated'> &
-    { details: string })[];
+    { details: string; files?: StoredFile[] })[];
 };
 export const pageSize = 100000;
 export const maxUpload = 16 * 1024 * 1024;
@@ -61,6 +63,18 @@ function validateCanvas(content: string) {
   }
 }
 
+function checkEntry(entry: { files?: StoredFile[] }, fields: string, version: number) {
+  const { files, ...rest } = entry;
+  shape(rest, fields);
+  if (files === undefined) return;
+  check(version === 3 && Array.isArray(files) && files.length > 0 && files.length <= fileLimit);
+  const ids = new Set<string>();
+  for (const file of files) {
+    check(validFile(file));
+    unique(ids, file.id);
+  }
+}
+
 // The same version gate is used for scheduled snapshots, previews and untrusted uploads.
 export async function decode(payload: string, digest: string): Promise<Archive> {
   check(typeof payload === 'string' && await sha256(payload) === digest);
@@ -68,12 +82,12 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
   // SQLite reads the first duplicate property, JSON.parse the last. Require the writer's representation.
   check(JSON.stringify(data) === payload);
   shape(data, 'account created notes tasks version');
-  check((data.version === 1 || data.version === 2) && positive(data.created) && typeof data.account === 'string' &&
+  check([1, 2, 3].includes(data.version) && positive(data.created) && typeof data.account === 'string' &&
     Array.isArray(data.notes) && Array.isArray(data.tasks));
   const keys = new Set<string>();
   let first = false;
   for (const n of data.notes) {
-    shape(n, 'content key revision title updated');
+    checkEntry(n, 'content key revision title updated', data.version);
     check(typeof n.key === 'string' && /^(first|note):[\w-]{1,128}$/.test(n.key));
     unique(keys, n.key);
     if (n.key.startsWith('first:')) {
@@ -88,7 +102,7 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
   const ids = new Set<string>();
   const numbers = new Set<number>();
   for (const t of data.tasks) {
-    shape(t, 'details id links number project revision status title updated');
+    checkEntry(t, 'details id links number project revision status title updated', data.version);
     check(isId(t.id) && positive(t.revision) && positive(t.number) && positive(t.updated) && Array.isArray(t.links));
     unique(ids, t.id);
     unique(numbers, t.number);
@@ -115,5 +129,6 @@ export async function decode(payload: string, digest: string): Promise<Archive> 
       unique(linked, link.key);
     }
   }
+  if (data.version === 3) check(data.notes.some(n => n.files) || data.tasks.some(t => t.files));
   return data;
 }

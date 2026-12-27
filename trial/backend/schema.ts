@@ -16,6 +16,7 @@ export const snapshots = table('snapshots', {
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
 
 export const trialNotes = table('trial_notes', {
+  files: text('files'),
   owner: integer('owner').primaryKey(),
   id: text('id').notNull(),
   title: text('title'),
@@ -26,6 +27,7 @@ export const trialNotes = table('trial_notes', {
 });
 
 export const notes = table('notes', {
+  files: text('files'),
   owner: integer('owner').notNull(),
   id: text('id').notNull(),
   title: text('title').notNull(),
@@ -36,6 +38,7 @@ export const notes = table('notes', {
 }, t => ({ pk: primaryKey({ columns: [t.owner, t.id] }) }));
 
 export const taskCards = table('task_cards', {
+  files: text('files'),
   owner: integer('owner').notNull(),
   id: text('id').notNull(),
   number: integer('number').notNull(),

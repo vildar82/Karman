@@ -19,6 +19,7 @@ type CurrentNote = NoteRef & {
 type Props = {
   initialTask?: string;
   allowReminder?: () => Promise<boolean>;
+  attachments?: (card: Card, changed: (revision: number) => void) => React.ReactNode;
   api: TaskApi;
   language: Language;
   current?: CurrentNote;
@@ -65,7 +66,9 @@ export function Tasks(props: Props) {
   </>;
 }
 
-function TaskDialog({ api, current, language, openNote, protect, fragment, close, allowReminder }: Props & {
+function TaskDialog({
+  api, current, language, openNote, protect, fragment, close, allowReminder, attachments,
+}: Props & {
   fragment: Fragment;
   close: () => void;
 }) {
@@ -339,6 +342,13 @@ function TaskDialog({ api, current, language, openNote, protect, fragment, close
             origin={origin && current ? title(current) : undefined} fragment={!!origin?.element}
             update={value => { setDraft(value); setSaved(false); if (!conflict) setError(undefined); }}
             submit={submit} />
+          {card && attachments?.(card, revision => {
+            const updated = { ...card, revision };
+            setCard(updated);
+            setBoard(previous => previous && {
+              ...previous, tasks: [updated, ...previous.tasks.filter(item => item.id !== card.id)],
+            });
+          })}
           {card && <section className="task-links">
             <h3>{t.linked} · {card.links.length}</h3>
             {dirty && <p className="notice">{t.saveFirst}</p>}

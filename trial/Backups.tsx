@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { messages, type Language } from '../src/i18n';
 import { taskLabels } from '../src/tasks/labels';
 import { decode, maxUpload, pageSize } from './backend/lib/archive';
@@ -9,7 +9,11 @@ const labels = {
   ru: {
     title: 'Резервные копии', create: 'Создать снимок', open: 'Открыть файл', manual: 'Вручную',
     daily: 'За день', until: 'До', empty: 'Снимков пока нет', back: 'К снимкам', links: 'Связей',
-    scope: 'Каждый день сохраняем на 30 суток все заметки, задачи и связи. Корзина хранится отдельно.',
+    scope: 'Ежедневно сохраняем заметки, задачи, связи и вложения на 30 суток. Корзина хранится отдельно.',
+    files: 'Вложений',
+    missing: 'Готового снимка за сегодня (UTC) пока нет. Проверьте позже или создайте снимок вручную.',
+    quota: 'Для копий не хватает места. Общий лимит с восстановлением — 6 МиБ вложений с учётом кодирования.',
+    large: 'Этот снимок больше 16 МиБ. Восстановление доступно только из облака.',
     info: 'Создадим копии со связями. Задачи получат новые номера, из «В работе» перейдут во «Входящие».',
     safe: 'Копии сохранят сроки без напоминаний. Текущие записи не изменятся. Повтор не создаст дубликатов.',
     restore: 'Восстановить копиями', confirm: 'Подтвердить восстановление', done: 'Копии восстановлены',
@@ -22,7 +26,11 @@ const labels = {
   en: {
     title: 'Backups', create: 'Create snapshot', open: 'Open file', manual: 'Manual',
     daily: 'Daily', until: 'Until', empty: 'No snapshots yet', back: 'All snapshots', links: 'Links',
-    scope: 'All notes, tasks and links are backed up daily for 30 days. Trash is kept separately.',
+    scope: 'Notes, tasks, links and attachments are backed up daily for 30 days. Trash is kept separately.',
+    files: 'Attachments',
+    missing: 'No completed snapshot for today (UTC) yet. Check later or create one manually.',
+    quota: 'Not enough space for copies. The limit including restored attachments is 6 MiB with encoding.',
+    large: 'This snapshot exceeds 16 MiB. Only cloud restore is available.',
     info: 'This creates linked copies. Tasks get new numbers. In-progress tasks move to Inbox.',
     safe: 'Copies keep deadlines without reminders. Current records stay unchanged. Retries create no extra copies.',
     restore: 'Restore copies', confirm: 'Confirm restore', done: 'Copies restored',
@@ -69,9 +77,9 @@ function fileText({ digest, payload }: Preview) {
   return JSON.stringify({ digest, payload });
 }
 
-function download(preview: Preview) {
+function download(preview: Preview, file: Blob) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([fileText(preview)], { type: 'application/json' }));
+  link.href = URL.createObjectURL(file);
   link.download = 'backup-' + preview.data.created + '.karman.json';
   document.body.append(link);
   link.click();
@@ -95,6 +103,14 @@ export function Backups({ language, disabled, call, refresh }: {
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const full = rows.filter(r => r.id.startsWith('m:')).length >= 30;
+  const today = new Date().toISOString().slice(0, 10);
+  const missing = !rows.some(r => r.id === 'd:' + today);
+  const exported = useMemo(() => {
+    if (!preview) return;
+    const text = fileText(preview);
+    const file = new Blob([text], { type: 'application/json' });
+    return file.size <= maxUpload ? { file, text } : undefined;
+  }, [preview]);
 
   async function run(work: () => Promise<void>, failure: string) {
     setBusy(true);
@@ -135,7 +151,8 @@ export function Backups({ language, disabled, call, refresh }: {
     void run(async () => {
       const id = p.id ?? await upload(call, p);
       const result = await call({ action: 'restore', id, digest: p.digest, language }) as
-        { ok: boolean; replay: boolean };
+        { ok: boolean; replay: boolean; error?: string };
+      if (result.error === 'quota') { setError(t.quota); return; }
       if (result.ok !== true) throw Error();
       setDone(result.replay ? t.replay : t.done);
     }, t.failed);
@@ -172,6 +189,7 @@ export function Backups({ language, disabled, call, refresh }: {
             <button disabled={busy} onClick={() => list()}>{common.reload}</button>
           </div>
           {full && <p>{t.limit}</p>}
+          {missing && !busy && !error && <p>{t.missing}</p>}
           {!busy && !error && !rows.length && <p>{t.empty}</p>}
           {rows.map(row => <div className="task-link" key={row.id}>
             <button disabled={busy} onClick={() => run(async () => setPreview(await read(call, row)), t.invalid)}>
@@ -182,15 +200,18 @@ export function Backups({ language, disabled, call, refresh }: {
         </> : <>
           <div className="task-actions">
             <button disabled={busy} onClick={() => list()}>← {t.back}</button>
-            <button disabled={busy} onClick={() => download(preview)}>{t.export}</button>
+            <button disabled={busy || !exported}
+              onClick={() => exported && download(preview, exported.file)}>{t.export}</button>
           </div>
           <p>{t.private}</p>
-          <details><summary>{t.raw}</summary>
-            <textarea readOnly aria-label={t.raw} value={fileText(preview)} onFocus={e => e.target.select()} />
-          </details>
+          {!exported ? <p role="alert">{t.large}</p> : <details><summary>{t.raw}</summary>
+            <textarea readOnly aria-label={t.raw} value={exported.text} onFocus={e => e.target.select()} />
+          </details>}
           <h3>{common.preview} · {date(preview.data.created)}</h3>
           <p>{common.noteCount} · {preview.data.notes.length}　{common.tasks} · {preview.data.tasks.length}　
             {t.links} · {preview.data.tasks.reduce((sum, task) => sum + task.links.length, 0)}</p>
+          {preview.data.version === 3 && <p>{t.files} · {[...preview.data.tasks, ...preview.data.notes]
+            .reduce((sum, entry) => sum + (entry.files?.length ?? 0), 0)}</p>}
           <p>{t.info} {t.safe}</p>
           {!done && <div className="task-actions">
             {confirm ? <>

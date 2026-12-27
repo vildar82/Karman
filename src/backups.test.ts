@@ -121,6 +121,7 @@ it('rejects tampered, ambiguous or dangling data before restoring anything', asy
   for (const payload of [
     page.part.replace('{"version":1', '{"version":2,"version":1'),
     JSON.stringify({ ...data, version: 3 }),
+    JSON.stringify({ ...data, version: 4 }),
     JSON.stringify({ ...data, notes: data.notes.slice(1) }),
     JSON.stringify({ ...data, notes: [...data.notes, data.notes[1]] }),
     JSON.stringify({ ...data, tasks: [{ ...data.tasks[0], links: [link, link] }] }),
