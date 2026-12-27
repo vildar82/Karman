@@ -11,19 +11,23 @@ import { useCanvasTasks } from './tasks/canvas';
 import { browserTasks } from './tasks/browser';
 import { taskLabels } from './tasks/labels';
 import type { TaskApi } from '../trial/backend/lib/taskModel';
-import { createBrowserNotesApi } from './notes/api';
-import type { Note, NotesApi } from './notes/api';
-import { createAutosave, type SaveStatus } from './notes/autosave';
+import { hasNoteLocks, notesKey, type Note, type NotesApi } from './notes/api';
+import { createAutosave, type PendingDraft, type SaveStatus } from './notes/autosave';
 
-function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
+function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor, replace, pending }: {
   note: Note; language: Language; api: NotesApi; onBack: () => void; tasks: TaskApi;
+  replace: (next: Note) => void; pending?: PendingDraft;
   openNote: (key: string, element?: string) => Promise<boolean>; anchor?: string;
 }) {
   const text = messages[language];
+  const labels = saveLabels[language];
+  const readOnly = !hasNoteLocks();
   const [title, setTitle] = useState(note.title);
   const links = useCanvasTasks(note.document.elements, anchor);
-  const [status, setStatus] = useState<SaveStatus>('idle');
-  const [saves] = useState(() => createAutosave(note, api, setStatus));
+  const [status, setStatus] = useState<SaveStatus>(pending?.status ?? 'idle');
+  const [saves] = useState(() => createAutosave(note, api, setStatus, pending));
+  const [resolving, setResolving] = useState(false);
+  const [resolutionError, setResolutionError] = useState('');
   const error = status === 'failed' || status === 'conflict';
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const theme = dark ? 'dark' : 'light';
@@ -37,11 +41,12 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!saves.flush()) {
+      if (!saves.beforeUnload()) {
         event.preventDefault();
         event.returnValue = true;
       }
     };
+    saves.resume();
     window.addEventListener('beforeunload', beforeUnload);
     return () => {
       window.removeEventListener('beforeunload', beforeUnload);
@@ -49,13 +54,28 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
     };
   }, [saves]);
 
+  async function resolve(action: 'latest' | 'copy') {
+    if (resolving || (action === 'latest' && !window.confirm(labels.discard))) return;
+    setResolving(true);
+    setResolutionError('');
+    try {
+      const next = await saves.resolve(action);
+      if (next) replace(next);
+    } catch {
+      setResolutionError(action === 'latest' ? labels.loadFailed : labels.copyFailed);
+    } finally {
+      setResolving(false);
+    }
+  }
+
   return (
     <div className="editor" data-theme={theme}>
       <header className="editor-header">
-        <button type="button" disabled={error} onClick={() => { if (saves.flush()) onBack(); }}>
+        <button type="button" disabled={error} onClick={async () => { if (await saves.flush()) onBack(); }}>
           {text.backToNotes}
         </button>
         <input aria-label={text.title} maxLength={120} value={title} placeholder={text.untitledNote}
+          disabled={resolving} readOnly={readOnly}
           onChange={event => {
             setTitle(event.target.value);
             saves.rename(event.target.value);
@@ -63,15 +83,22 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
         <Tasks api={tasks} language={language} disabled={error || status === 'saving'} openNote={openNote}
           current={{ key: 'note:' + note.id, title, revision: saves.revision,
             selection: links.selection, focus: links.focus }} />
-        <div className="save-status">
-          <span role={error ? 'alert' : 'status'}>{status !== 'idle' && saveLabels[language][status]}</span>
+        <div className={status === 'conflict' ? 'save-status conflict' : 'save-status'}>
+          {readOnly && <span role="alert">{labels.readOnly}</span>}
+          <span role={error ? 'alert' : 'status'}>{status !== 'idle' && labels[status]}</span>
           {status === 'failed' && <button type="button" onClick={saves.flush}>{text.retry}</button>}
+          {status === 'conflict' && <>
+            <button type="button" disabled={resolving} onClick={() => resolve('latest')}>{labels.latest}</button>
+            <button type="button" disabled={resolving} onClick={() => resolve('copy')}>{labels.copy}</button>
+            {resolutionError && <span role="alert">{resolutionError}</span>}
+          </>}
         </div>
       </header>
       {links.missing && <p className="fragment-warning" role="status">{taskLabels[language].missingFragment}
         <button aria-label={taskLabels[language].close} onClick={links.dismiss}>×</button></p>}
-      <div className="canvas">
+      <div className="canvas" inert={resolving}>
         <Excalidraw theme={theme} excalidrawAPI={links.setApi} initialData={{ elements: note.document.elements }}
+          viewModeEnabled={readOnly ? true : undefined}
           langCode={language === 'ru' ? 'ru-RU' : 'en'}
           UIOptions={{ tools: { image: false } }} onChange={saves.draw} />
       </div>
@@ -79,9 +106,11 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
   );
 }
 
-export function App({ language }: { language: Language }) {
+export function App({ language, notesApi, pending }: {
+  language: Language; notesApi: NotesApi; pending?: PendingDraft;
+}) {
   const text = messages[language];
-  const [notesApi] = useState(() => createBrowserNotesApi(localStorage));
+  const [busy, setBusy] = useState(false);
   const [tasks] = useState(() => browserTasks(localStorage, notesApi));
   const [anchor, setAnchor] = useState<string>();
   const [notes, setNotes] = useState(() => notesApi.list());
@@ -94,23 +123,48 @@ export function App({ language }: { language: Language }) {
   }
 
   async function restore(item: TrashTarget) {
+    setBusy(true);
     try {
       setTrashError(await restoreNote(item) ? '' : undo.labels.changed);
       setNotes(notesApi.list(query));
     } catch { setTrashError(undo.labels.failed); }
+    finally { setBusy(false); }
   }
 
-  function remove(id: string) {
+  async function remove(id: string) {
+    setBusy(true);
     try {
       const item = notes.find(n => n.id === id);
-      const removed = item && notesApi.remove(id, item.revision);
+      const removed = item && await notesApi.remove(id, item.revision);
       setTrashError(removed ? '' : text.deleteError);
       if (removed) undo.show('note', id, item.revision);
       setNotes(notesApi.list(query));
     } catch { setTrashError(text.deleteError); }
+    finally { setBusy(false); }
   }
-  const [openNote, setOpenNote] = useState<Note>();
+  const [openNote, setOpenNote] = useState<Note | undefined>(pending?.note);
   const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!busy) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [busy]);
+
+  useEffect(() => {
+    if (openNote) return;
+    function refresh(event: StorageEvent) {
+      if (event.key !== notesKey) return;
+      try { setNotes(notesApi.list(query)); }
+      catch { setError(true); }
+    }
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [notesApi, openNote, query]);
 
   useEffect(() => {
     const clean = () => { void notesApi.trash().catch(() => setError(true)); };
@@ -131,42 +185,52 @@ export function App({ language }: { language: Language }) {
     return true;
   }
 
-  function createNote() {
+  async function createNote() {
+    setBusy(true);
     try {
       setAnchor(undefined);
-      setOpenNote(notesApi.create(text.untitledNote));
+      setOpenNote(await notesApi.create(text.untitledNote));
       setError(false);
     } catch {
       setError(true);
+    } finally {
+      setBusy(false);
     }
   }
 
   if (openNote) {
-    return <NoteEditor key={openNote.id} note={openNote} language={language} api={notesApi}
-      anchor={anchor} tasks={tasks} openNote={openLinked} onBack={() => {
-      setAnchor(undefined);
-      setQuery('');
-      setTrashError('');
-      setNotes(notesApi.list());
-      setOpenNote(undefined);
-    }} />;
+    return <NoteEditor key={openNote.id + ':' + openNote.revision} note={openNote} language={language} api={notesApi}
+      pending={pending?.note === openNote ? pending : undefined}
+      anchor={anchor} tasks={tasks} openNote={openLinked}
+      replace={next => {
+        setAnchor(undefined);
+        setOpenNote(current => current === openNote ? next : current);
+      }}
+      onBack={() => {
+        setAnchor(undefined);
+        setQuery('');
+        setTrashError('');
+        setNotes(notesApi.list());
+        setOpenNote(current => current === openNote ? undefined : current);
+      }} />;
   }
 
-  return <NotesList language={language} notes={notes} createNote={createNote} remove={remove}
-    notice={undo.render(false, restore)}
+  const list = <NotesList language={language} notes={notes} createNote={createNote} remove={remove} busy={busy}
+    notice={undo.render(busy, restore)}
     query={query} search={value => {
       setQuery(value);
       setNotes(notesApi.list(value));
       setTrashError('');
     }}
     taskButton={<>
-      <Tasks api={tasks} language={language} openNote={openLinked} />
-      <Trash language={language} tasks={tasks} list={notesApi.trash}
+      <Tasks api={tasks} language={language} openNote={openLinked} disabled={busy} />
+      <Trash language={language} tasks={tasks} list={notesApi.trash} disabled={busy}
         restoreNote={restoreNote}
         refresh={() => { undo.clear(); setTrashError(''); setNotes(notesApi.list(query)); }} />
     </>}
     open={id => { setAnchor(undefined); setOpenNote(notesApi.get(id)); }}
-    error={trashError || (error ? text.storageError : '')} />;
+    error={!hasNoteLocks() ? saveLabels[language].readOnly : trashError || (error ? text.storageError : '')} />;
+  return hasNoteLocks() ? list : <div className="notes-readonly">{list}</div>;
 }
 
 export function NotesList({

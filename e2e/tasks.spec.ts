@@ -129,6 +129,7 @@ test('creates from selection and keeps the task when the fragment and note disap
   await expect(page.locator('.fragment-warning')).toContainText('Fragment no longer found');
   await button('Back to notes').click();
   await button('Delete · Design').click();
+  await expect(page.getByText('Note in Trash')).toBeVisible();
   await page.reload();
   await button('Tasks').click();
   await page.getByText('Check lighting').click();
