@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
+      - run: node --test skills/karman-personal/scripts/personal.test.mjs
       - run: npm ci && npm run build && npm test
         working-directory: trial
       - uses: actions/upload-artifact@v4
