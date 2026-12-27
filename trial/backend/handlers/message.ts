@@ -44,7 +44,9 @@ Only the Karman administrator needs Telegram CLI (tgcloud).
 export default async function message(input: Message) {
   if (/^\/agents(?:@karman_notes_bot)?\s*$/i.test(input.text ?? '')) {
     const owner = directSender(input);
-    if (owner && input.from?.is_bot === false) await sendMenu(owner);
+    if (owner && input.from?.is_bot === false) {
+      await sendMenu(owner, /^ru(?:-|$)/i.test(input.from.language_code ?? ''));
+    }
     return;
   }
   if (/^\/(allow|revoke|k)(?:\s|$)/.test(input.text ?? '')) {

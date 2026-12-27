@@ -1,6 +1,6 @@
 import { api } from 'sdk';
 
-const skill = 'https://github.com/vildar82/Karman/tree/51d7abfba3a698b3d9887c6a1144fc8549bc71a4/skills/karman-personal';
+const skill = 'https://github.com/vildar82/Karman/tree/e44dcacb4077b0c22cc956b94198505dc4e73706/skills/karman-personal';
 
 export function connectButton(ru: boolean) {
   return { text: ru ? 'Подключить AI-агента' : 'Connect an AI agent', callback_data: 'connect' };
@@ -12,17 +12,23 @@ export function instructions(ru: boolean) {
     : 'Install the skill at ' + skill + ' and help me connect Karman. Never ask for tokens in chat. Only run ping to check access.';
   const steps = ru ? [
     'Как подключить AI-агента',
-    '1. В /agents выберите отдельного бота или создайте нового. В BotFather включите для него Bot-to-Bot.',
-    '2. В /agents нажмите «Разрешить» рядом со своим ботом. Обладатель его токена сможет читать и менять ваши заметки и задачи.',
+    '1. Выберите или создайте отдельного бота в /agents. Не запускайте его и не подключайте к другим сервисам.',
+    '2. Откройте своего бота в мини-приложении @BotFather. Включите Bot-to-Bot в настройках. '
+      + 'Сверьте имя и ID в /agents и нажмите «Разрешить». Владелец токена сможет читать и менять заметки и задачи.',
     '3. Скопируйте инструкцию ниже и отправьте её агенту с поддержкой навыков и Node.js 22+.',
-    '4. В настройках среды агента укажите ID бота из /agents в KARMAN_PERSONAL_ID. Токен этого бота из BotFather добавьте как секрет KARMAN_PERSONAL_TOKEN. Не вставляйте токен в чат.',
+    '4. Укажите ID из /agents в KARMAN_PERSONAL_ID. Возьмите API Token из карточки этого бота в @BotFather '
+      + 'и добавьте как секрет KARMAN_PERSONAL_TOKEN в среду агента. Не вставляйте токен в чат. '
+      + 'Если токен недоступен, остановитесь. Не перевыпускайте его ради подключения.',
     'После проверки попросите агента показать задачи. Отключить доступ можно в /agents.',
   ] : [
     'Connect an AI agent',
-    '1. Select or create a dedicated bot in /agents. Enable Bot-to-Bot for it in BotFather.',
-    '2. In /agents grant it access. Anyone with its token can read and edit your notes and tasks.',
+    '1. Select or create a dedicated bot in /agents. Do not start it or connect it to other services.',
+    '2. Select your bot in the @BotFather Mini App and enable Bot-to-Bot in settings. '
+      + 'Check its name and ID in /agents and grant access. Token holders can read and edit your notes and tasks.',
     '3. Copy the prompt below into an agent that supports skills and Node.js 22+.',
-    '4. Set KARMAN_PERSONAL_ID to the bot ID from /agents in the agent environment. Store its BotFather token as the secret KARMAN_PERSONAL_TOKEN. Never paste tokens in chat.',
+    '4. Set KARMAN_PERSONAL_ID to the ID from /agents. Find API Token on this bot’s page in @BotFather '
+      + 'and store it as KARMAN_PERSONAL_TOKEN in the agent’s secret manager. Never paste tokens in chat. '
+      + 'If the token is unavailable, stop. Do not regenerate it for setup.',
     'After the check, ask your agent to list tasks. Revoke access in /agents.',
   ];
   return {
