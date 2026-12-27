@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Excalidraw } from '@excalidraw/excalidraw';
+import { Excalidraw, hashElementsVersion } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import '@excalidraw/excalidraw/index.css';
 import brandIcon from '../assets/brand/karman-icon.svg';
@@ -24,20 +24,21 @@ function NoteEditor({ note, language, api, onBack, tasks, openNote, anchor }: {
   const links = useCanvasTasks(note.document.elements, anchor);
   const currentTitle = useRef(note.title);
   const saved = useRef(note);
-  const lastSaved = useRef(JSON.stringify(note.document.elements));
+  const lastSaved = useRef(hashElementsVersion(note.document.elements));
   const currentElements = useRef(note.document.elements);
   const [error, setError] = useState(false);
 
   function save(elements: readonly ExcalidrawElement[]) {
     currentElements.current = elements;
-    const serialized = JSON.stringify(elements);
-    if (serialized === lastSaved.current && currentTitle.current === saved.current.title) {
+    // Excalidraw normalizes fields such as boundElements on load without editing the scene.
+    const version = hashElementsVersion(elements);
+    if (version === lastSaved.current && currentTitle.current === saved.current.title) {
       setError(false);
       return;
     }
     try {
       saved.current = api.save(note.id, { version: 1, elements }, currentTitle.current, saved.current.revision);
-      lastSaved.current = serialized;
+      lastSaved.current = version;
       setError(false);
     } catch {
       setError(true);
