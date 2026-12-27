@@ -65,6 +65,7 @@ export function SharedTask({ language, initial, access, call, files, tasks, back
       }
       if (result.error === 'invalid') { setError(t.invalid); return; }
       if (result.task?.id !== id || (action === 'saveTask' && result.revision !== card.revision + 1)) throw Error();
+      setCopyId(crypto.randomUUID());
       setCard(result.task);
       setDraft(fieldsOf(result.task));
       setEditing(false);

@@ -41,8 +41,8 @@ function useAction(language: Language) {
   return { busy, run, setError, status };
 }
 
-export function ManageAccess({ language, call, target, title, disabled }: Props & {
-  target: Entry & { revision: number }; title: string; disabled?: boolean;
+export function ManageAccess({ language, call, target, title, disabled, dirty }: Props & {
+  target: Entry & { revision: number }; title: string; disabled?: boolean; dirty?: boolean;
 }) {
   const t = shareLabels[language];
   const common = taskLabels[language];
@@ -54,6 +54,7 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
   const [role, setRole] = useState<Role>('view');
   const [link, setLink] = useState<{ url: string; handle: string; recipient: number }>();
   const { busy, run, setError, status } = useAction(language);
+  const canGrant = !busy && !disabled && !dirty;
 
   async function refresh() {
     const { grants } = await call({ ...target, action: 'manage' });
@@ -64,6 +65,7 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
   }
 
   function invite() {
+    if (!canGrant) return;
     void run(async () => {
       setLink(undefined);
       const result = await call({ ...target, action: 'invite', recipient: Number(recipient), role });
@@ -81,7 +83,7 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
   }
 
   function change({ recipient, handle, role }: Grant, action: 'approve' | 'revoke') {
-    if (action === 'approve' && !window.confirm(t.check + '\n' + recipient + ' · ' + t[role])) return;
+    if (action === 'approve' && (!canGrant || !window.confirm(t.check + '\n' + recipient + ' · ' + t[role]))) return;
     void run(async () => {
       const result = await call({ ...target, action, recipient, handle });
       if (!result.ok) setError(t.unavailable);
@@ -105,6 +107,7 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
       </header>
       <div className="task-body" ref={body}>
         <strong>{title}</strong>
+        {dirty && <p className="notice" role="status">{common.saveFirst}</p>}
         <p>{t.scope}</p>
         {target.kind === 'task' && <p>{t.taskScope}</p>}
         {link && <section className="share-invite">
@@ -118,8 +121,8 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
           <p>{t[g.state]}{g.state !== 'active' && ' · ' + t.until + ' ' + date.format(g.expires)}</p>
           {g.state === 'accepted' && <p>{t.review}</p>}
           <div className="task-actions">
-            {g.state === 'accepted' &&
-              <button className="primary" disabled={busy} onClick={() => change(g, 'approve')}>{t.approve}</button>}
+            {g.state === 'accepted' && <button className="primary" disabled={!canGrant}
+              onClick={() => change(g, 'approve')}>{t.approve}</button>}
             <button className="danger" disabled={busy} onClick={() => change(g, 'revoke')}>
               {g.state === 'active' ? t.revoke : t.cancel}
             </button>
@@ -129,16 +132,17 @@ export function ManageAccess({ language, call, target, title, disabled }: Props 
           <p>{t.hint}</p>
           <label>{t.recipient}
             <input className="task-input" inputMode="numeric" pattern="[1-9][0-9]{0,15}" maxLength={16} required
-              autoComplete="off" disabled={busy} value={recipient}
+              autoComplete="off" disabled={!canGrant} value={recipient}
               onChange={e => setRecipient(e.target.value.trim())} />
           </label>
           <label>{t.role}
-            <select className="task-input" disabled={busy} value={role} onChange={e => setRole(e.target.value as Role)}>
+            <select className="task-input" disabled={!canGrant} value={role}
+              onChange={e => setRole(e.target.value as Role)}>
               <option value="view">{t.view}</option>
               <option value="edit">{t.edit}</option>
             </select>
           </label>
-          <button className="primary" disabled={busy || !recipient || !Number.isSafeInteger(Number(recipient))}>
+          <button className="primary" disabled={!canGrant || !recipient || !Number.isSafeInteger(Number(recipient))}>
             {t.invite}
           </button>
         </form>

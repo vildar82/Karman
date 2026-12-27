@@ -71,7 +71,7 @@ export function TaskForm({ editing, language, card, fields, update, origin, frag
           </select>
         </label>}
       </div>
-      {card && (fields.status === 'archive' || fields.proof) && <label>{t.proof}
+      {card && (shared || fields.status === 'archive' || fields.proof) && <label>{t.proof}
         <textarea className="task-input" required={fields.status === 'archive'} value={fields.proof} rows={2}
           maxLength={2000} onChange={e => update({ ...fields, proof: e.target.value })} />
       </label>}

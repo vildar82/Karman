@@ -178,7 +178,7 @@ test('shared task edits stay separate from linked notes, board and personal sche
   await mine('Approve access').click();
   await expect(page.getByText('Access granted')).toBeVisible();
   const guest = await page.context().newPage();
-  const theirs = await client(guest, db, recipient, 'en', '', true);
+  const theirs = await client(guest, db, recipient, 'en');
   await theirs('Shared with me').click();
   await guest.getByText('Plant seeds').click();
   await expect(theirs('Access')).toHaveCount(0);
@@ -193,23 +193,115 @@ test('shared task edits stay separate from linked notes, board and personal sche
   await expect(guest.getByRole('heading', { name: 'Water plants' })).toBeVisible();
   await guest.screenshot({ path: 'test-results/share-task.png' });
   expect(await guest.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-  await theirs('Edit').click();
-  await title.fill('New draft');
-  const card = await tasks(db, owner, { action: 'read', id }) as Card;
-  await tasks(db, owner, { action: 'edit', id, operation: crypto.randomUUID(), revision: card.revision,
-    fields: { ...card, title: 'Another session' } });
-  await theirs('Save').click();
-  await expect(guest.getByRole('alert')).toContainText('Your draft');
-  await expect(title).toHaveValue('New draft');
-  guest.once('dialog', dialog => dialog.accept());
-  await theirs('Create a copy in Inbox').click();
-  await expect(guest.getByRole('alert')).toContainText('No response');
-  await expect(title).toHaveValue('New draft');
-  await title.fill('Revised after timeout');
-  guest.once('dialog', dialog => dialog.accept());
-  await theirs('Create a copy in Inbox').click();
-  await expect(guest.getByRole('status')).toHaveText('Copy saved to your Inbox.');
-  expect((await tasks(db, recipient, { action: 'board' }) as Board).tasks)
-    .toMatchObject([{ title: 'Revised after timeout' }, { title: 'New draft' }]);
-  expect((await tasks(db, owner, { action: 'board' }) as Board).tasks).toMatchObject([{ title: 'Another session' }]);
+});
+
+async function sharedTask(db: Database) {
+  const id = crypto.randomUUID();
+  await tasks(db, owner, { action: 'create', title: 'Plant seeds', description: 'Private detail', id });
+  const target = { kind: 'task', id } as const;
+  const { token, handle } = await sharing(db, owner, { action: 'invite', ...target, recipient, revision: 1,
+    role: 'edit' });
+  await sharing(db, recipient, { action: 'accept', token: token! });
+  await sharing(db, owner, { ...target, action: 'approve', recipient, handle: handle! });
+  return target;
+}
+
+for (const retry of ['unchanged', 'changed', 'after refresh']) {
+  test('lost conflict copy response, retry ' + retry, async ({ page }) => {
+    const db = database();
+    const { id } = await sharedTask(db);
+    const button = await client(page, db, recipient, 'en', '', true);
+    await button('Shared with me').click();
+    await page.getByText('Plant seeds').click();
+    const title = page.getByLabel('Task title');
+    async function conflict(draft: string, other: string) {
+      await button('Edit').click();
+      await title.fill(draft);
+      const card = await tasks(db, owner, { action: 'read', id }) as Card;
+      await tasks(db, owner, { action: 'edit', id, operation: crypto.randomUUID(), revision: card.revision,
+        fields: { ...card, title: other } });
+      await button('Save').click();
+      await expect(page.getByRole('alert')).toContainText('Your draft');
+      await expect(title).toHaveValue(draft);
+    }
+
+    await conflict('Draft A', 'Owner A');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Create a copy in Inbox').click();
+    await expect(page.getByRole('alert')).toContainText('No response');
+    await expect(title).toHaveValue('Draft A');
+    if (retry === 'after refresh') {
+      page.once('dialog', dialog => dialog.accept());
+      await button('Refresh').click();
+      await expect(page.getByRole('heading', { name: 'Owner A' })).toBeVisible();
+      await conflict('Draft B', 'Owner B');
+    } else if (retry === 'changed') await title.fill('Draft B');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Create a copy in Inbox').click();
+    await expect(page.getByRole('status')).toHaveText('Copy saved to your Inbox.');
+    const copies = (await tasks(db, recipient, { action: 'board' }) as Board).tasks;
+    expect(copies.map(c => c.title)).toEqual(retry === 'unchanged' ? ['Draft A'] : ['Draft B', 'Draft A']);
+    expect(await tasks(db, owner, { action: 'read', id })).toMatchObject({
+      title: retry === 'after refresh' ? 'Owner B' : 'Owner A',
+    });
+  });
+}
+
+test('shared editor can add and clear evidence while the task stays in Inbox', async ({ page }) => {
+  const db = database();
+  const { id } = await sharedTask(db);
+  const button = await client(page, db, recipient, 'en');
+  await button('Shared with me').click();
+  await page.getByText('Plant seeds').click();
+  const field = page.getByLabel('Evidence of completion');
+  for (const proof of ['First results', '']) {
+    await button('Edit').click();
+    await expect(field).toBeEditable();
+    await field.fill(proof);
+    await expect(field).toBeEditable();
+    await button('Save').click();
+    await expect(button('Edit')).toBeVisible();
+    expect(await tasks(db, owner, { action: 'read', id })).toMatchObject({ proof, status: 'inbox' });
+  }
+});
+
+test('unsaved owner edits prevent invitations and approvals but allow revocation', async ({ page }) => {
+  const db = database();
+  const target = await sharedTask(db);
+  const { token } = await sharing(db, owner, { action: 'invite', ...target, recipient: 93, revision: 1,
+    role: 'view' });
+  await sharing(db, 93, { action: 'accept', token: token! });
+  const button = await client(page, db, owner, 'en');
+  await button('Tasks').click();
+  await page.getByText('Plant seeds').click();
+  await button('Edit').click();
+  const description = page.getByLabel('Description · Markdown');
+  await description.fill('');
+  await button('Access').click();
+  const panel = page.getByRole('dialog', { name: 'Access' });
+  await expect(button('Approve access')).toBeDisabled();
+  await expect(button('Create invitation')).toBeDisabled();
+  await expect(panel.getByLabel('Recipient Telegram ID')).toBeDisabled();
+  await expect(panel.getByText('Save your task changes first.')).toBeVisible();
+  await button('Revoke').click();
+  await expect(button('Revoke')).toHaveCount(0);
+  expect((await sharing(db, owner, { action: 'manage', ...target })).grants)
+    .toMatchObject([{ recipient: 93, state: 'accepted' }]);
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await description.fill('Private detail');
+  await button('Access').click();
+  await page.getByLabel('Recipient Telegram ID').fill('94');
+  await expect(button('Approve access')).toBeEnabled();
+  await expect(button('Create invitation')).toBeEnabled();
+  // A late input event can change the underlying draft even with the modal already open.
+  await description.evaluate(el => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, '');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(button('Approve access')).toBeDisabled();
+  await expect(button('Create invitation')).toBeDisabled();
+  await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await button('Cancel invitation').click();
+  await expect(button('Cancel invitation')).toHaveCount(0);
+  expect((await sharing(db, owner, { action: 'manage', ...target })).grants).toEqual([]);
 });

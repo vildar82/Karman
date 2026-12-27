@@ -94,13 +94,13 @@ function call(input: Input, endpoint = 'note'): Promise<unknown> {
 const fileCall = (input: FileRequest) => call(input, 'attachments') as Promise<FileResponse>;
 const shareCall = (input: ShareRequest) => call(input, 'sharing') as Promise<ShareResult>;
 
-function taskFiles(card: Card, changed: (revision: number) => void) {
+function taskFiles(card: Card, changed: (revision: number) => void, dirty: boolean) {
   const target = { kind: 'task', id: card.id, revision: card.revision } as const;
   const title = '#' + card.number + ' · ' + card.title;
   return <div className="task-actions record-actions" key={card.id}>
     <Attachments language={language} title={title} target={target} changed={changed}
       call={fileCall} allowWrite={allowReminder} />
-    <ManageAccess language={language} target={target} title={title} call={shareCall} />
+    <ManageAccess language={language} target={target} title={title} call={shareCall} dirty={dirty} />
   </div>;
 }
 
