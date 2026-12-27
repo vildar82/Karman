@@ -1,0 +1,13 @@
+{
+  "op": "draw",
+  "request": "00000000-0000-4000-8000-000000000001",
+  "revision": 0,
+  "title": "От идеи",
+  "items": [
+    { "type": "rectangle", "id": "a", "x": 0, "y": 0, "width": 200, "height": 80, "text": "Идея", "fill": "#dbeafe" },
+    { "type": "diamond", "id": "b", "x": 0, "y": 160, "width": 200, "height": 120, "text": "Готово?", "size": 18 },
+    { "type": "ellipse", "id": "c", "x": 0, "y": 360, "width": 200, "height": 80, "text": "Архив", "fill": "#ccfbef" },
+    { "type": "arrow", "from": "a", "to": "b", "text": "проверить", "size": 16 },
+    { "type": "arrow", "from": "b", "to": "c", "text": "да", "size": 16 }
+  ]
+}
