@@ -3,13 +3,14 @@ import { createPortal } from 'react-dom';
 import { newFields, validSchedule } from '../../trial/backend/lib/taskModel';
 import { nextOccurrence } from '../../trial/backend/lib/recurrence';
 import type { Board, Card, Failure, Fields, Link, Mutation, NoteRef, Source } from '../../trial/backend/lib/taskModel';
-import type { Summary, TaskApi } from '../../trial/backend/lib/taskModel';
+import type { Section, Summary, TaskApi } from '../../trial/backend/lib/taskModel';
 import { messages } from '../i18n';
 import { useTrashNotice } from '../Trash';
 import type { Language } from '../i18n';
 import { taskLabels } from './labels';
 import { fieldsOf, TaskForm } from './TaskForm';
 import { TaskList, useTaskFilters } from './TaskList';
+import type { BoardPosition } from './TaskBoard';
 import { TaskTags } from './TaskTags';
 import './tasks.css';
 
@@ -30,8 +31,14 @@ type Props = {
 };
 type View = 'list' | 'form' | 'pickTask' | 'pickNote';
 type Fragment = ReturnType<CurrentNote['selection']> & { task?: string };
-type ErrorKey = Failure['error'] | 'failed' | 'offline' | 'permission';
+type ErrorKey = Failure['error'] | 'failed' | 'offline' | 'permission' | 'stale';
 type Choice = 'close' | 'list' | 'refresh' | 'copy';
+
+const viewKey = 'karman.tasks.view';
+function prefersBoard() {
+  try { return localStorage.getItem(viewKey) === 'board'; }
+  catch { return false; }
+}
 
 function related(tasks: Summary[], key?: string) {
   return key ? tasks.filter(task => task.links.some(link => link.key === key)) : tasks;
@@ -78,6 +85,13 @@ function TaskDialog({
   const scroll = useRef<HTMLDivElement>(null);
   const [board, setBoard] = useState<Board>();
   const [view, setView] = useState<View>('list');
+  const [kanban, setKanban] = useState(prefersBoard);
+  const position = useRef<BoardPosition>({ left: 0, tops: {} });
+  function switchView(board: boolean) {
+    setKanban(board);
+    try { localStorage.setItem(viewKey, board ? 'board' : 'list'); }
+    catch { /* The view still works when storage is unavailable. */ }
+  }
   const filters = useTaskFilters();
   const pickerFilters = useTaskFilters();
   const listPosition = useRef(0);
@@ -122,17 +136,20 @@ function TaskDialog({
     setNoteQuery('');
     if (scroll.current) scroll.current.scrollTop = 0;
   }
-  function showCard(value?: Card) {
+  function showCard(value?: Card, completing = false) {
+    if (view === 'list' && kanban) position.current.focus = value?.number;
     reset('form');
-    setEditing(!value);
+    setEditing(!value || completing);
     setCard(value);
-    setDraft(value ? fieldsOf(value) : { ...newFields(), title: linkedOnly ? fragment.title : '' });
+    setDraft(value ? { ...fieldsOf(value), status: completing ? 'archive' : value.status } :
+      { ...newFields(), title: linkedOnly ? fragment.title : '' });
     setOrigin(!value && linkedOnly && current ? source() : undefined);
     if (!value) setNewId(crypto.randomUUID());
   }
   async function load(work: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
+    setSaved(false);
     setError(undefined);
     setBusy(true);
     try { await work(); }
@@ -141,12 +158,15 @@ function TaskDialog({
   }
   function refresh() {
     return load(async () => {
-      setBoard(await api.board());
+      const latestBoard = await api.board();
       if (!board && fragment.task) {
         const initial = await api.read(fragment.task);
-        if (initial) showCard(initial);
-        else setError('missing');
+        if (initial) {
+          position.current.focus = initial.number;
+          showCard(initial);
+        } else setError('missing');
       }
+      setBoard(latestBoard);
       if (view === 'pickNote' && card) {
         const latest = await api.read(card.id);
         if (latest) { setCard(latest); setDraft(fieldsOf(latest)); }
@@ -161,18 +181,30 @@ function TaskDialog({
       showCard(value);
     });
   }
-  async function send(input: Mutation) {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+  function move(task: Summary, status: Section) {
+    if (pending || choice || task.status === status) return;
+    if (status === 'doing' && doing >= 2) { setError('limit'); return; }
+    return load(async () => {
+      const value = await api.read(task.id);
+      if (!value) { setError('missing'); return; }
+      if (value.revision !== task.revision) { setError('stale'); return; }
+      if (status === 'archive') showCard(value, true);
+      else await persist({ action: 'edit', ...target(task), fields: { ...fieldsOf(value), status } });
+    });
+  }
+  function send(input: Mutation) {
+    return load(() => persist(input));
+  }
+  async function persist(input: Mutation) {
     setChoice(undefined);
     setPending(input);
-    setError(undefined);
-    setSaved(false);
     try {
       const result = await api.change(input);
       setPending(undefined);
-      if (!result.ok) { setError(result.error); return; }
+      if (!result.ok) {
+        setError(view === 'list' && input.action === 'edit' && result.error === 'conflict' ? 'stale' : result.error);
+        return;
+      }
       const value = result.card;
       setBoard(previous => {
         if (!previous) return previous;
@@ -185,6 +217,10 @@ function TaskDialog({
         return;
       }
       if (input.action === 'restore') return;
+      if (view === 'list' && input.action === 'edit') {
+        position.current.focus = value?.number;
+        return;
+      }
       if (!value || view === 'pickTask') reset('list');
       else showCard(value);
       setSaved(true);
@@ -192,7 +228,6 @@ function TaskDialog({
         try { setBoard(await api.board()); } catch { setError('failed'); }
       }
     } catch { setError('offline'); }
-    finally { busyRef.current = false; setBusy(false); }
   }
 
   useEffect(() => {
@@ -219,6 +254,15 @@ function TaskDialog({
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = view === 'list' ? listPosition.current : 0;
   }, [view, editing]);
+
+  useLayoutEffect(() => {
+    if (view !== 'list' || busy || !position.current.focus) return;
+    const selector = '[data-number="' + position.current.focus + '"]';
+    const row = scroll.current?.querySelector<HTMLButtonElement>(selector);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    position.current.focus = undefined;
+  }, [view, busy, board]);
 
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
@@ -258,7 +302,7 @@ function TaskDialog({
   }
   async function submit() {
     if (busyRef.current || pending || choice || conflict || dateError) return;
-    if (!draft.title.trim() || (card && !dirty)) return;
+    if (!draft.title.trim() || (card && !dirty) || (draft.status === 'archive' && !draft.proof.trim())) return;
     if (changedReminder && allowReminder) {
       setNow(Date.now());
       if (draft.reminder!.at <= Date.now()) return;
@@ -287,6 +331,7 @@ function TaskDialog({
     });
   }
   const tasks = related(board?.tasks ?? [], linkedOnly ? current?.key : undefined);
+  const doing = board?.tasks.filter(task => task.status === 'doing').length ?? 0;
   const choices = board?.notes.filter(n => !card?.links.some(l => l.key === n.key)) ?? [];
   const matches = choices.filter(n => title(n).toLowerCase().includes(noteQuery.trim().toLowerCase()));
   const heading = view === 'form' ? (card ? '#' + card.number : t.newTask)
@@ -294,7 +339,8 @@ function TaskDialog({
   const conflict = error === 'conflict' || error === 'missing';
   const following = card?.nextId && board?.tasks.find(task => task.id === card.nextId);
 
-  return <dialog ref={dialog} className="tasks-dialog" data-view={view} aria-label={t.tasks}
+  return <dialog ref={dialog} className="tasks-dialog" data-view={view === 'list' && kanban ? 'board' : view}
+    aria-label={t.tasks}
     onCancel={e => {
       e.preventDefault();
       if (choice) setChoice(undefined);
@@ -304,11 +350,23 @@ function TaskDialog({
       {view !== 'list' && <button className="task-icon" disabled={busy} onClick={() => leave('list')}
         aria-label={view === 'pickNote' ? t.cancel : t.back}>‹</button>}
       <h2>{heading}</h2>
+      {view === 'list' && <div className="task-view" role="group" aria-label={t.view}>
+        <button disabled={busy || protectedDraft} aria-pressed={!kanban} onClick={() => switchView(false)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1 3h2m2 0h10M1 8h2m2 0h10M1 13h2m2 0h10" stroke="currentColor" strokeWidth="2" />
+          </svg>{t.list}
+        </button>
+        <button disabled={busy || protectedDraft} aria-pressed={kanban} onClick={() => switchView(true)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1 2h4v12H1zm5 0h4v8H6zm5 0h4v10h-4z" fill="currentColor" />
+          </svg>{t.kanban}
+        </button>
+      </div>}
       {view === 'form' && <div className="task-tags"><TaskTags task={draft} text={t} /></div>}
       {view === 'form' && <button className="task-mode primary"
         disabled={busy || !!pending || !!choice || (editing && !!dateError)}
         onClick={() => setEditing(!editing)}>{editing ? t.preview : t.edit}</button>}
-      {view === 'list' && <button className="task-icon reload" disabled={busy} aria-label={t.reload}
+      {view === 'list' && <button className="task-icon reload" disabled={busy || protectedDraft} aria-label={t.reload}
         onClick={refresh}>↻</button>}
       <button className="task-icon close" disabled={busy} onClick={() => leave('close')}
         aria-label={t.close}>×</button>
@@ -323,11 +381,12 @@ function TaskDialog({
               onClick={() => { filters.clear(); setLinkedOnly(false); }}>{t.board}</button>
           </div>}
           {linkedOnly && current && <p className="task-context">{title(current)}</p>}
-          <div className="task-actions">
-            <button className="primary" onClick={() => showCard()}>{linkedOnly ? t.fromNote : t.add}</button>
-            {linkedOnly && <button onClick={() => reset('pickTask')}>{t.linkTask}</button>}
-          </div>
           <TaskList filters={filters} text={t} tasks={tasks} choose={task => read(task.id)}
+            actions={<div className="task-actions">
+              <button className="primary" onClick={() => showCard()}>{linkedOnly ? t.fromNote : t.add}</button>
+              {linkedOnly && <button onClick={() => reset('pickTask')}>{t.linkTask}</button>}
+            </div>}
+            kanban={kanban ? { doing, move, position } : undefined}
             language={language} now={now}
             empty={linkedOnly ? t.emptyNote : t.empty} />
         </>}

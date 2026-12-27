@@ -5,6 +5,7 @@ import type { Section, Summary } from '../../trial/backend/lib/taskModel';
 import type { TaskLabels } from './labels';
 import type { Language } from '../i18n';
 import { Deadline } from './Deadline';
+import { TaskBoard, type BoardOptions } from './TaskBoard';
 
 export function useTaskFilters() {
   const [filter, setFilter] = useState<Section | 'all'>('all');
@@ -18,8 +19,10 @@ export function useTaskFilters() {
   return { filter, setFilter, query, setQuery, project, setProject, clear };
 }
 
-export function TaskList({ filters, tasks, text, choose, empty, picker = false, language, now }: {
+export function TaskList({ filters, tasks, text, choose, empty, picker = false, language, now, actions, kanban }: {
   language: Language;
+  actions?: React.ReactNode;
+  kanban?: BoardOptions;
   now: number;
   filters: ReturnType<typeof useTaskFilters>;
   tasks: Summary[];
@@ -36,12 +39,12 @@ export function TaskList({ filters, tasks, text, choose, empty, picker = false, 
   const matched = tasks.filter(task => (selected === null || projectKey(task.project) === selected) &&
     [task.title, task.project, '#' + task.number].some(field => projectKey(field).includes(term)));
   const groups = sections.map(section => ({ section, items: matched.filter(t => t.status === section) }));
-  const visible = groups.filter(group => (filter === 'all' || filter === group.section) && group.items.length);
-  if (!tasks.length && !query && project === null && filter === 'all') return <p className="tasks-empty">{empty}</p>;
-
-  return <>
-    <input type="search" className="task-input" placeholder={text.search} aria-label={text.search}
-      value={query} onChange={e => setQuery(e.target.value)} />
+  const selectedGroups = groups.filter(group => filter === 'all' || filter === group.section);
+  const visible = selectedGroups.filter(group => group.items.length);
+  const search = <input type="search" className="task-input" placeholder={kanban ? text.find : text.search}
+    aria-label={text.search}
+    value={query} onChange={e => setQuery(e.target.value)} />;
+  const controls = <>
     <div className="task-filters" role="group" aria-label={text.status}>
       {(['all', ...sections] as const).map(section => <button className="task-tag" key={section}
         data-section={section} aria-pressed={section === filter} onClick={() => setFilter(section)}>
@@ -58,10 +61,22 @@ export function TaskList({ filters, tasks, text, choose, empty, picker = false, 
           {projects.get(key) || text.noProject}
         </button>)}
     </div>
+  </>;
+  if (kanban) return <TaskBoard {...kanban} groups={selectedGroups} language={language} now={now} text={text}
+    choose={choose} actions={actions} search={search} filters={controls}
+    filterCount={Number(filter !== 'all') + Number(project !== null)} />;
+  if (!tasks.length && !query && project === null && filter === 'all') {
+    return <>{actions}<p className="tasks-empty">{empty}</p></>;
+  }
+  return <>
+    {actions}
+    {search}
+    {controls}
     {!visible.length && <p className="tasks-empty">{text.noMatches}</p>}
     {visible.map(({ section, items }) => <section key={section} className="task-group">
       <h3 data-section={section}><span className="status-dot" />{text[section]} <small>{items.length}</small></h3>
-      {items.map(task => <button key={task.id} className="task-row" onClick={() => choose(task)}>
+      {items.map(task => <button key={task.id} data-number={task.number} className="task-row"
+        onClick={() => choose(task)}>
         <span className="task-number">#{task.number}</span>
         <span className="task-row-body">
           <strong>{task.title}</strong>

@@ -289,7 +289,7 @@ body:has(.tasks-dialog[open]) { overflow: hidden; }
   .editor-header .task-launch svg { display: none; }
 }
 
-.tasks-dialog[data-view=form] {
+.tasks-dialog:is([data-view=form], [data-view=board]) {
   width: 100%;
   height: min(100dvh, var(--available, 100dvh), var(--tg-viewport-height, 100dvh));
   margin: 0;
