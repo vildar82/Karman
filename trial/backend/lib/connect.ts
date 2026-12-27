@@ -6,10 +6,14 @@ export function connectButton(ru: boolean) {
   return { text: ru ? 'Подключить AI-агента' : 'Connect an AI agent', callback_data: 'connect' };
 }
 
-export function instructions(ru: boolean) {
-  const prompt = ru
+export function agentPrompt(ru: boolean) {
+  return ru
     ? 'Установи навык ' + skill + ' и помоги подключить Карман. Не проси токен в чате. Проверь доступ только через ping.'
     : 'Install the skill at ' + skill + ' and help me connect Karman. Never ask for tokens in chat. Only run ping to check access.';
+}
+
+export function instructions(ru: boolean) {
+  const prompt = agentPrompt(ru);
   const steps = ru ? [
     'Как подключить AI-агента',
     '1. Выберите или создайте отдельного бота в /agents. Не запускайте его и не подключайте к другим сервисам.',

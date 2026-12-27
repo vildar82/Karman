@@ -5,6 +5,7 @@ import type { Request } from './backend/lib/note.js';
 import { tasks } from './backend/lib/tasks.js';
 import type { Board, TaskRequest } from './backend/lib/taskModel.js';
 import { database } from './testDatabase.js';
+import { taskButton } from './backend/lib/reminders.js';
 import { backups, dailyBackup } from './backend/lib/backups.js';
 import type { BackupRequest } from './backend/lib/archive.js';
 
@@ -58,6 +59,25 @@ async function setup(page: Page, language: 'ru' | 'en' = 'ru') {
   const board = () => tasks(db, remote.owner, { action: 'board' }) as Promise<Board>;
   return { db, remote, button, dialog, title, board };
 }
+
+test('a task button opens the exact card on mobile and handles a missing target', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  const { db } = await setup(page, 'en');
+  const id = crypto.randomUUID();
+  await tasks(db, 1, { action: 'create', id, title: 'Garden', description: '- **Oak**' });
+  await tasks(db, 1, { action: 'create', id: crypto.randomUUID(), title: 'Another' });
+  const link = new URL(taskButton(id, false).url);
+  await page.goto(home + '?tgWebAppStartParam=' + link.searchParams.get('startapp'));
+  const dialog = page.getByRole('dialog', { name: 'Tasks' });
+  await expect(dialog.locator('h1')).toHaveText('Garden');
+  await expect(dialog.locator('.task-markdown strong')).toHaveText('Oak');
+  await page.evaluate('window.light()');
+  await expect(dialog).toHaveCSS('color', 'rgb(43, 45, 66)');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.goto(home + '?tgWebAppStartParam=task_' + crypto.randomUUID());
+  await expect(dialog.getByRole('alert')).toContainText('no longer available');
+  await expect(dialog.locator('.task-reading')).toHaveCount(0);
+});
 
 test('editing existing text preserves unseen reminder fields even with the previous Mini App', async ({ page }) => {
   const { button, dialog, db } = await setup(page);

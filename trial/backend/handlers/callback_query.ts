@@ -1,6 +1,8 @@
 import { api, db } from 'sdk';
 import { sendInstructions } from '../lib/connect.js';
 import { sendMenu } from '../lib/agentMenu.js';
+import { tasks } from '../lib/tasks.js';
+import { isId, type Result } from '../lib/taskModel.js';
 
 type Callback = {
   id: string;
@@ -13,6 +15,7 @@ type Callback = {
     date: number;
     forward_origin?: unknown;
     business_connection_id?: string;
+    reply_markup?: { inline_keyboard: { callback_data?: string; text: string }[][] };
   };
 };
 
@@ -32,6 +35,21 @@ export default async function callback(query: Callback) {
   if (query.data === 'connect') {
     await api.answerCallbackQuery({ callback_query_id: query.id, text: '' }).catch(() => undefined);
     await sendInstructions(owner, query.from.language_code);
+    return;
+  }
+  if (query.data?.startsWith('trash:')) {
+    const id = query.data.slice(6);
+    // The client supplies data. Only accept the button attached to this bot's actual confirmation.
+    const attached = m.reply_markup?.inline_keyboard.flat().some(button => button.callback_data === query.data);
+    const result = attached && isId(id)
+      ? await tasks(db, owner, { action: 'delete', id, revision: 1, operation: id }) as Result : null;
+    if (!result?.ok) {
+      await answer(ru ? 'Кнопка устарела. Проверьте задачу в Кармане.' : 'Button expired. Check the task in Karman.');
+      return;
+    }
+    const text = ru ? 'Задача в корзине. Восстановить можно в Кармане.' : 'Task in Trash. Restore it in Karman.';
+    await answer(text).catch(() => undefined);
+    await api.editMessageText({ chat_id: owner, message_id: m.message_id, text }).catch(() => undefined);
     return;
   }
   if (!match) {
