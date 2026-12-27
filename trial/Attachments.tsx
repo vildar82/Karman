@@ -9,11 +9,12 @@ import { download, readFile, request, uploadFile, type FileCall } from './fileTr
 const labels = {
   ru: {
     title: 'Вложения', add: 'Добавить файл', open: 'Открыть', back: 'Все вложения', save: 'Скачать',
-    hint: 'До 5 файлов по 720 КиБ. PDF, TXT (UTF-8), JPG, PNG. Большие фото до 16 МиБ и 24 Мп уменьшим до JPG.',
+    hint: 'До 5 файлов по 720 КиБ. PDF, TXT (UTF-8), JPG, PNG. Фото до 16 МиБ и 24 Мп можно уменьшить. ' +
+      'На аккаунт — около 2,25 МиБ исходных файлов, включая корзину.',
     empty: 'Вложений пока нет', full: 'Уже 5 вложений. Удалите одно, чтобы добавить другое.',
     invalid: 'Проверьте формат, содержимое и имя файла (до 120 символов).',
     large: 'Файл слишком большой. Выберите файл поменьше.',
-    quota: 'Лимит вложений на аккаунт — 5 МиБ с учётом кодирования и корзины. Удалите ненужные вложения.',
+    quota: 'Лимит вложений на аккаунт — 3 МиБ с учётом кодирования и корзины. Удалите ненужные вложения.',
     optimize: 'Уменьшить до JPG и добавить', reduce: 'Вложим уменьшенную копию до 720 КиБ. Оригинал останется у вас.',
     changed: 'Запись изменилась или недоступна. Откройте её заново.',
     interrupted: 'Загрузка прервалась. Выберите файл ещё раз.',
@@ -28,11 +29,12 @@ const labels = {
   },
   en: {
     title: 'Attachments', add: 'Add file', open: 'Open', back: 'All attachments', save: 'Download',
-    hint: 'Up to 5 files, 720 KiB each. PDF, UTF-8 TXT, JPG, PNG. Larger photos up to 16 MiB and 24 MP become JPG.',
+    hint: 'Up to 5 files, 720 KiB each. PDF, UTF-8 TXT, JPG, PNG. Resize photos up to 16 MiB and 24 MP. ' +
+      'About 2.25 MiB of original files per account, including Trash.',
     empty: 'No attachments yet', full: 'Already 5 attachments. Remove one to make room.',
     invalid: 'Check the format, contents and file name (up to 120 characters).',
     large: 'File too large. Choose a smaller file.',
-    quota: 'Account limit reached (5 MiB including encoding and Trash). Remove unneeded attachments.',
+    quota: 'Account limit reached (3 MiB including encoding and Trash). Remove unneeded attachments.',
     optimize: 'Resize as JPG and add', reduce: 'Attach a copy up to 720 KiB. The original stays on your device.',
     changed: 'The entry changed or is unavailable. Reopen it.',
     interrupted: 'Upload interrupted. Select the file again.',

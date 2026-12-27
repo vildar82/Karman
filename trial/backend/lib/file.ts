@@ -4,12 +4,12 @@ export const fileLimit = 5;
 export const byteLimit = 720 * 1024;
 export const partSize = 60000;
 // Count encoded bytes including metadata. Reserve another budget for restoring copies.
-export const storageLimit = 5 * 1024 * 1024;
+export const storageLimit = 3 * 1024 * 1024;
 export const storageUsed = `(SELECT coalesce(sum(length(CAST(files AS BLOB))),0) FROM (
   SELECT files FROM notes WHERE owner=:owner
   UNION ALL SELECT files FROM trial_notes WHERE owner=:owner
   UNION ALL SELECT files FROM task_cards WHERE owner=:owner))`;
-export const formats = {
+const formats = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', txt: 'text/plain', pdf: 'application/pdf',
 };
 export type FileInfo = { id: string; name: string; type: string; size: number };

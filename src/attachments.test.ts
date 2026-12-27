@@ -167,10 +167,10 @@ it('keeps PDF opaque and rejects mismatched UTF-8 and extra backup fields', asyn
 
 it('reserves room for restored copies and keeps the next daily export importable', async () => {
   const { db, add } = await setup();
-  for (let revision = 1; revision <= fileLimit; revision++) {
+  for (let revision = 1; revision <= 3; revision++) {
     expect(await add({ ...task, revision }, await sample('A'.repeat(byteLimit)))).toEqual({ revision: revision + 1 });
   }
-  expect(await add(regular, await sample('B'.repeat(240000)))).toEqual({ revision: 2 });
+  expect(await add(regular, await sample('B'.repeat(144000)))).toEqual({ revision: 2 });
   expect(await add(first, await sample('C'.repeat(10000)))).toEqual({ error: 'quota' });
   expect((await dailyBackup(db)).failed).toBe(0);
   const [row] = await backups(db, 1, { action: 'list' });
