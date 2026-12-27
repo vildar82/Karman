@@ -1,3 +1,6 @@
+.notes-readonly .notes-heading button,
+.notes-readonly .note-list .remove { display: none; }
+
 .save-status {
   display: flex;
   align-items: center;
@@ -9,6 +12,14 @@
 }
 
 .save-status [role="alert"] { color: #a62032; }
+.save-status.conflict {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.save-status.conflict button { min-height: 44px; white-space: normal; }
 .editor-header button:disabled { opacity: .6; cursor: default; }
 .editor[data-theme="dark"] {
   color-scheme: dark;
@@ -28,4 +39,5 @@
   }
   .editor-header input { width: 100%; min-width: 0; }
   .save-status { grid-column: 1 / -1; justify-content: space-between; }
+  .save-status.conflict button { flex: 1 1 100%; }
 }

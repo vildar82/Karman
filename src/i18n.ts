@@ -4,10 +4,22 @@ export const saveLabels = {
   ru: {
     saving: 'Сохраняем…', saved: 'Сохранено', failed: 'Не удалось сохранить',
     conflict: 'Заметка изменена или удалена. Автосохранение приостановлено.',
+    latest: 'Загрузить актуальную версию',
+    discard: 'Отбросить мои изменения и загрузить актуальную версию?',
+    copy: 'Сохранить мои изменения отдельной заметкой',
+    loadFailed: 'Не удалось загрузить актуальную версию. Черновик остался открыт.',
+    copyFailed: 'Не удалось сохранить копию. Черновик остался открыт.',
+    readOnly: 'Заметки доступны для чтения. Для записи нужен браузер с Web Locks на HTTPS или localhost.',
   },
   en: {
     saving: 'Saving…', saved: 'Saved', failed: 'Could not save the note',
     conflict: 'Note changed or deleted. Autosave paused.',
+    latest: 'Load latest version',
+    discard: 'Discard my changes and load the latest version?',
+    copy: 'Save my changes as a new note',
+    loadFailed: 'Could not load the latest version. Your draft is still open.',
+    copyFailed: 'Could not save a copy. Your draft is still open.',
+    readOnly: 'Notes are read-only. Saving requires Web Locks on HTTPS or localhost.',
   },
 };
 

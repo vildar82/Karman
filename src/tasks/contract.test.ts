@@ -26,7 +26,7 @@ function client(db: Database, owner: number): TaskApi {
   };
 }
 
-function browser() {
+async function browser() {
   const data = new Map<string, string>();
   const storage: Storage = {
     get length() { return data.size; },
@@ -37,8 +37,8 @@ function browser() {
     removeItem: key => { data.delete(key); },
   };
   const notes = createBrowserNotesApi(storage);
-  notes.create('First');
-  notes.create('Second');
+  await notes.create('First');
+  await notes.create('Second');
   return {
     storage,
     trash: notes.trash,
